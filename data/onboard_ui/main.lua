@@ -1,4 +1,4 @@
--- Onboard UI Rework 0.5.7
+-- Onboard UI Rework 0.5.8
 -- Multiverse 5.5.1 / Hyperspace 1.23.2
 -- Hover for side-panel details. Left click purchases; right click refunds.
 -- Aether Tech, large resource icons, dependencies and global Undo.
@@ -8,6 +8,39 @@
 
 local TAB_INTERNAL = "oui_internal"
 local TAB_LAB = "oui_lab"
+
+-- LOCALIZED WINDOW ALIGNMENT (Hyperspace 1.23.2).
+-- The native TabbedWindow draws the background at its own position.
+-- Its TABBED_WINDOW post-render callback returns to absolute logical
+-- coordinates, and the native origin is not exposed to Lua in 1.23.2.
+-- Offsets are in FTL logical pixels (not physical screen pixels).
+-- English uses the original coordinates. The Spanish profile is calibrated
+-- from the reported screenshot and can be refined after in-game testing.
+-- To support another localization, add its language code and x/y offset.
+-- Full locale codes take precedence over their base language code.
+-- Example: ["xx-yy"] = {x=-20, y=0},
+local LOCALE_LAYOUT = {
+    offsets = {
+        en = {x=0, y=0},
+        es = {x=-40, y=0},
+        spanish = {x=-40, y=0},
+    },
+    x=0, y=0,
+}
+function LOCALE_LAYOUT.refresh()
+    local ok,language=pcall(function() return Hyperspace.Settings.language end)
+    if not ok or type(language)~="string" then language="en" end
+    language=language:lower():gsub("_","-")
+    local base=language:match("^[^-]+")
+    local offset=LOCALE_LAYOUT.offsets[language] or LOCALE_LAYOUT.offsets[base]
+        or LOCALE_LAYOUT.offsets.en
+    LOCALE_LAYOUT.x,LOCALE_LAYOUT.y=offset.x,offset.y
+end
+function LOCALE_LAYOUT.mouse()
+    local mouse=Hyperspace.Mouse.position
+    -- Use the inverse of the render translation for all hover and click tests.
+    return {x=mouse.x-LOCALE_LAYOUT.x,y=mouse.y-LOCALE_LAYOUT.y}
+end
 
 -- CATALOG: MV 5.5.1 data (events_special_storage.xml,
 -- hyperspace.xml and mv_scripts/value-trackers.lua).
@@ -602,7 +635,7 @@ local function inside(x, y, area)
 end
 
 local function diagnostic(value)
-    local line = "[Onboard UI 0.5.7] " .. value
+    local line = "[Onboard UI 0.5.8] " .. value
     if type(log) == "function" then log(line) else print(line) end
 end
 local function feedback(value, good)
@@ -2493,9 +2526,21 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
             return -- Native buttons/tabs retain their own sounds.
         end
         currentTab=tab
-        local mouse=Hyperspace.Mouse.position
-        if tab==TAB_INTERNAL then drawInternal(ship,mouse)
-        else LAB.draw(ship,mouse) end
+        -- Refresh only when drawing; clicks use the same offset as the
+        -- latest visible frame, even if the language has just changed.
+        LOCALE_LAYOUT.refresh()
+        local mouse=LOCALE_LAYOUT.mouse()
+        local draw=tab==TAB_INTERNAL and drawInternal or LAB.draw
+        if LOCALE_LAYOUT.x~=0 or LOCALE_LAYOUT.y~=0 then
+            local gl=Graphics.CSurface
+            gl.GL_PushMatrix()
+            gl.GL_Translate(LOCALE_LAYOUT.x,LOCALE_LAYOUT.y,0)
+            local ok,err=pcall(draw,ship,mouse)
+            gl.GL_PopMatrix()
+            if not ok then error(err,0) end
+        else
+            draw(ship,mouse)
+        end
         Graphics.CSurface.GL_SetColor(color(1,1,1))
     end)
 
@@ -2537,7 +2582,7 @@ local function handleMouseDown(isRefund)
     if not currentTab or not ship or not sessionOpen then
         return Defines.Chain.CONTINUE
     end
-    local mouse=Hyperspace.Mouse.position
+    local mouse=LOCALE_LAYOUT.mouse()
     local x,y=mouse.x,mouse.y
     if currentTab==TAB_LAB then
         return LAB.click(ship,x,y,isRefund)
