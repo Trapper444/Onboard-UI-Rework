@@ -1,4 +1,4 @@
--- Onboard UI Rework 0.5.8
+-- Onboard UI Rework 0.6.0
 -- Multiverse 5.5.1 / Hyperspace 1.23.2
 -- Hover for side-panel details. Left click purchases; right click refunds.
 -- Aether Tech, large resource icons, dependencies and global Undo.
@@ -9,32 +9,108 @@
 local TAB_INTERNAL = "oui_internal"
 local TAB_LAB = "oui_lab"
 
--- LOCALIZED WINDOW ALIGNMENT (Hyperspace 1.23.2).
+-- PLATFORM / LOCALIZED WINDOW ALIGNMENT (Hyperspace 1.23.2).
 -- The native TabbedWindow draws the background at its own position.
--- Its TABBED_WINDOW post-render callback returns to absolute logical
--- coordinates, and the native origin is not exposed to Lua in 1.23.2.
--- Offsets are in FTL logical pixels (not physical screen pixels).
--- English uses the original coordinates. The Spanish profile is calibrated
--- from the reported screenshot and can be refined after in-game testing.
--- To support another localization, add its language code and x/y offset.
--- Full locale codes take precedence over their base language code.
--- Example: ["xx-yy"] = {x=-20, y=0},
+-- Its post-render callback returns to absolute logical coordinates, and
+-- its native origin is not exposed to Lua in 1.23.2.
+-- Offsets are in FTL logical units, not device/screen pixels.
+-- The iPad game running on Android has a left-anchored upgrade window.
+-- Its profile is independent of desktop language offsets.
+-- For another port or translation, edit the appropriate profile below.
+-- Full locale codes take precedence over their base language codes.
 local LOCALE_LAYOUT = {
+    mode = "auto", -- "auto", "desktop", or "mobile" (manual override).
     offsets = {
         en = {x=0, y=0},
         es = {x=-40, y=0},
         spanish = {x=-40, y=0},
     },
+    mobileOffsets = {
+        -- Calibrated against the iPad-binary Android 1.23.2 screenshot.
+        -- The mobile menu is already left-anchored; do not stack desktop
+        -- localization offsets on top of its own anchor.
+        default = {x=-292, y=0},
+        -- Example: ["es-es"] = {x=-292, y=0},
+    },
+    -- The tested mobile build renders its own native Undo even with
+    -- hasUndo=false. Use that visible button, not a second drawn one.
+    -- Set false if a future port stops providing the native button.
+    mobileNativeUndo = true,
     x=0, y=0,
 }
+function LOCALE_LAYOUT.detect()
+    if LOCALE_LAYOUT.mode=="mobile" or LOCALE_LAYOUT.mode=="desktop" then
+        return LOCALE_LAYOUT.mode,"manual override"
+    end
+    -- The port may expose a platform in its build identifier. Do not
+    -- interpret architecture alone (desktop macOS also uses arm64).
+    local ok,version=pcall(function() return tostring(Hyperspace.version) end)
+    local build=ok and version or ""
+    local idOk,identifier=pcall(function()
+        return Hyperspace.version:toIdentifierString()
+    end)
+    if idOk and type(identifier)=="string" then build=build.." "..identifier end
+    build=build:lower()
+    if build:find("%f[%a]android%f[%A]") or build:find("%f[%a]ios%f[%A]")
+        or build:find("%f[%a]ipad%f[%A]") then
+        return "mobile","Hyperspace build identifier"
+    end
+    -- Native Android uses the POSIX Lua build. A Windows copy running
+    -- under Wine/Winlator must retain the desktop layout.
+    local windows=type(package)=="table" and type(package.config)=="string"
+        and package.config:sub(1,1)=="\\"
+    if windows or build:find("%f[%a]windows%f[%A]") then
+        return "desktop","Windows game binary"
+    end
+    -- A native Android process exposes these standard platform markers.
+    -- Use pcall because a port can omit or restrict the Lua os library.
+    local envOK,android=pcall(function()
+        local root=os.getenv("ANDROID_ROOT")
+        local data=os.getenv("ANDROID_DATA")
+        return type(root)=="string" and root:sub(1,1)=="/"
+            and type(data)=="string" and data:sub(1,1)=="/"
+    end)
+    if envOK and android then return "mobile","Android process" end
+    if build:find("%f[%a]macos%f[%A]") or build:find("%f[%a]linux%f[%A]") then
+        return "desktop","desktop build identifier"
+    end
+    -- The Android port runs the real iPad game. Its base game data has
+    -- distinct iPad-only hangar and menu backgrounds. ImageExists is a
+    -- read-only resource query; it does not load or draw either asset.
+    -- Check both to avoid mistaking a single addon texture for the port.
+    local function hasImage(path)
+        local success,exists=pcall(function()
+            return Hyperspace.Resources:ImageExists(path)
+        end)
+        if success and exists==true then return true end
+        local prefixed,present=pcall(function()
+            return Hyperspace.Resources:ImageExists("img/"..path)
+        end)
+        return prefixed and present==true
+    end
+    if hasImage("ipad/customizeUI/custom_background.png")
+        and hasImage("ipad/main_menus/main_base2.png") then
+        return "mobile","iPad game resources"
+    end
+    return "desktop","default"
+end
 function LOCALE_LAYOUT.refresh()
+    -- Detect after the game has loaded its resource index, once per
+    -- session. A failed optional probe never prevents desktop use.
+    if not LOCALE_LAYOUT.profile then
+        LOCALE_LAYOUT.profile,LOCALE_LAYOUT.reason=LOCALE_LAYOUT.detect()
+    end
     local ok,language=pcall(function() return Hyperspace.Settings.language end)
     if not ok or type(language)~="string" then language="en" end
     language=language:lower():gsub("_","-")
     local base=language:match("^[^-]+")
-    local offset=LOCALE_LAYOUT.offsets[language] or LOCALE_LAYOUT.offsets[base]
-        or LOCALE_LAYOUT.offsets.en
+    local mobile=LOCALE_LAYOUT.profile=="mobile"
+    local profiles=mobile and LOCALE_LAYOUT.mobileOffsets or LOCALE_LAYOUT.offsets
+    local offset=profiles[language] or profiles[base]
+        or (mobile and profiles.default or profiles.en)
     LOCALE_LAYOUT.x,LOCALE_LAYOUT.y=offset.x,offset.y
+    LOCALE_LAYOUT.language=base
+    LOCALE_LAYOUT.useNativeUndo=mobile and LOCALE_LAYOUT.mobileNativeUndo
 end
 function LOCALE_LAYOUT.mouse()
     local mouse=Hyperspace.Mouse.position
@@ -635,7 +711,7 @@ local function inside(x, y, area)
 end
 
 local function diagnostic(value)
-    local line = "[Onboard UI 0.5.8] " .. value
+    local line = "[Onboard UI 0.6.0] " .. value
     if type(log) == "function" then log(line) else print(line) end
 end
 local function feedback(value, good)
@@ -1403,6 +1479,138 @@ local function skinSpecial(key,a)
         y=a.y+math.floor((a.h-size)/2),w=size,h=size})
 end
 
+-- LOCALIZED UNDO BUTTON
+-- Hyperspace 1.23.2 creates the native custom-tab Undo with a fixed
+-- 97x32 inner rectangle, regardless of the language. Long strings such
+-- as DESHACER do not fit. Our two XML tabs therefore set hasUndo=false.
+-- Reuse the actual game TextButton, its font, text key and base texture,
+-- but measure the localized label and enlarge its rectangle as needed.
+-- Only the centre of the base image stretches; its corners stay intact.
+-- These coordinates match the original English button. The surrounding
+-- render translation and inverse mouse mapping also apply to this button.
+local UNDO={x=358,y=558,h=32,minW=97,maxW=330,padding=24}
+function UNDO.label()
+    local ok,label=pcall(function()
+        return Hyperspace.Text:GetText("button_undo")
+    end)
+    if ok and type(label)=="string" and label~="" and label~="button_undo" then
+        return label
+    end
+    if LOCALE_LAYOUT.language=="es" or LOCALE_LAYOUT.language=="spanish" then
+        return "DESHACER"
+    end
+    return "UNDO"
+end
+function UNDO.measure(font,label)
+    local ok,width=pcall(function()
+        return Graphics.freetype.easy_measureWidth(font,label)
+    end)
+    if ok and type(width)=="number" and width>0 then return width end
+    -- Conservative estimate when a font measurement is unavailable.
+    return #label*(font==4 and 20 or 11)
+end
+function UNDO.layout()
+    local label=UNDO.label()
+    local font=4 -- Same font as the native Hyperspace Undo button.
+    local limit=UNDO.maxW-UNDO.padding
+    if UNDO.measure(font,label)>limit then
+        for _,candidate in ipairs({FONT_TITLE,FONT_BOLD_COMPACT,FONT_BODY}) do
+            font=candidate
+            if UNDO.measure(font,label)<=limit then break end
+        end
+    end
+    -- An unusually long custom translation must never intrude on ACCEPT.
+    if UNDO.measure(font,label)>limit then
+        local short=label
+        while #short>0 and UNDO.measure(font,short.."...")>limit do
+            -- Remove a whole UTF-8 character, not just one byte.
+            local pos=#short
+            while pos>1 and short:byte(pos)>=128 and short:byte(pos)<192 do pos=pos-1 end
+            short=short:sub(1,pos-1)
+        end
+        label=short.."..."
+    end
+    local w=math.max(UNDO.minW,math.min(UNDO.maxW,
+        math.ceil(UNDO.measure(font,label)+UNDO.padding)))
+    return label,font,{x=UNDO.x,y=UNDO.y,w=w,h=UNDO.h}
+end
+function UNDO.drawBase(a)
+    local tex=loadTexture("upgradeUI/buttons_undo_base.png")
+    if not tex or UNDO.baseFailed then return false end
+    local ok,result=pcall(function()
+        local sw,sh=tex.width,tex.height
+        if type(sw)~="number" or type(sh)~="number" or sw<60 or sh<=0 then return false end
+        local cap=math.min(30,math.floor(sw/3))
+        local w=sw+a.w-UNDO.minW
+        local x,y=a.x-23,a.y-7 -- Native TextButton::SetBaseImage offset.
+        local xs={x,x+cap,x+w-cap,x+w}
+        local us={0,cap/sw,(sw-cap)/sw,1}
+        local gl=Graphics.CSurface
+        local white=color(1,1,1)
+        gl.GL_SetColor(white)
+        for i=1,3 do
+            if gl.GL_BlitImagePartial(tex,xs[i],y,xs[i+1]-xs[i],sh,
+                us[i],us[i+1],0,1,1,white,false)==false then return false end
+        end
+        return true
+    end)
+    if ok and result then return true end
+    UNDO.baseFailed=true
+    diagnostic("Undo base unavailable; using fallback frame")
+    return false
+end
+function UNDO.prepare(label,font,a)
+    if UNDO.cachedLabel==label and UNDO.cachedFont==font and UNDO.cachedWidth==a.w then return end
+    UNDO.cachedLabel,UNDO.cachedFont,UNDO.cachedWidth=label,font,a.w
+    UNDO.native,UNDO.text=nil,nil
+    local ok,button,text=pcall(function()
+        local value=Hyperspace.TextString(label,true)
+        local b=Hyperspace.TextButton()
+        b:OnInit(Hyperspace.Point(a.x,a.y),Hyperspace.Point(a.w,a.h),font,value,63)
+        b:SetActive(true)
+        return b,value
+    end)
+    if ok then UNDO.native,UNDO.text=button,text
+    else diagnostic("Native Undo text button unavailable; using fallback") end
+end
+function UNDO.draw(mouse)
+    if LOCALE_LAYOUT.useNativeUndo then
+        -- The iPad binary has already drawn the native button. Do not
+        -- draw one more or play a second hover sound. Keep our own
+        -- hitbox so the visible button refunds this addon tab even on
+        -- mobile builds that never dispatch TABBED_WINDOW_UNDO.
+        UNDO.area={x=UNDO.x,y=UNDO.y,w=UNDO.minW,h=UNDO.h}
+        return false
+    end
+    local label,font,a=UNDO.layout()
+    UNDO.prepare(label,font,a)
+    local hovered=inside(mouse.x,mouse.y,a)
+    local base=UNDO.drawBase(a)
+    if not base then
+        frame({x=a.x-5,y=a.y-3,w=a.w+10,h=a.h+6},
+            color(0.38,0.60,0.83),color(0.95,0.98,1))
+    end
+    local rendered=false
+    if UNDO.native then
+        local ok=pcall(function()
+            UNDO.native.bHover=hovered
+            UNDO.native:OnRender()
+        end)
+        rendered=ok
+        if not ok then
+            UNDO.native=nil
+            diagnostic("Native Undo render unavailable; using fallback")
+        end
+    end
+    if not rendered then
+        -- A missing native binding must not remove the undo control.
+        frame(a,color(0.10,0.20,0.28),hovered and color(0.75,0.87,0.99) or color(0.95,0.98,1))
+        center(font,a.x+a.w/2,a.y+4,label,color(0.10,0.20,0.28))
+    end
+    UNDO.area=a -- Click geometry is exactly the last rendered rectangle.
+    return hovered
+end
+
 local PRICE_ICONS={
     {"scrap","ui_icons/icon_scrap.png","~"},
     {"fuel","ui_icons/icon_fuel.png","{"},
@@ -1697,6 +1905,7 @@ local function drawInternal(ship,mouse)
         end
     end
 
+    if UNDO.draw(mouse) then hoverKey="undo:"..currentTab end
     hoverSound(hoverKey)
     if hovered then drawDetails(ship,hovered,p)
     elseif hoveredCategory then drawCategoryDetails(hoveredCategory,p) end
@@ -2395,6 +2604,7 @@ function LAB.draw(ship,mouse)
         if over then hovered=u; if actionable then hoverKey="lab:item:"..u.id end end
     end
     if #items==0 then center(FONT_BODY,626,250,"No eligible crew for research.",p.muted) end
+    if UNDO.draw(mouse) then hoverKey="undo:"..currentTab end
     hoverSound(hoverKey)
     if hovered then labDetails(ship,hovered,p)
     elseif hoveredCat then
@@ -2465,6 +2675,8 @@ local function finishSession(accept)
     renderedConversionButtons={}
     removedArm=nil
     currentTab=nil
+    UNDO.area=nil
+    UNDO.mobileUndoSource=nil
     sessionOpen=false
     closeRequested=false
     tabRendered=false
@@ -2474,6 +2686,8 @@ local function finishSession(accept)
 end
 local function reset()
     finishSession()
+    LOCALE_LAYOUT.profile=nil
+    LOCALE_LAYOUT.logged=nil
     LAB.reset()
     LAB.recover(Hyperspace.ships.player)
     selectedCategory="tech"
@@ -2485,6 +2699,8 @@ script.on_load(reset)
 script.on_internal_event(Defines.InternalEvents.TABBED_WINDOW_CONFIRM,
     function(tab)
         currentTab=nil
+        UNDO.area=nil
+        UNDO.mobileUndoSource=nil
         lastHoverKey=nil
         if sessionOpen then
             closeRequested=true
@@ -2492,15 +2708,31 @@ script.on_internal_event(Defines.InternalEvents.TABBED_WINDOW_CONFIRM,
         end
         return Defines.Chain.CONTINUE
     end)
+-- Each tab has its own Undo, with exactly one sound response.
+function UNDO.perform(ship,tab,source)
+    -- A touch port can forward the same tap through both the mouse hook
+    -- and its native tab event. Consume that pair once per drawn frame.
+    if LOCALE_LAYOUT.useNativeUndo then
+        if UNDO.mobileUndoSource and UNDO.mobileUndoSource~=source then
+            UNDO.mobileUndoSource=nil
+            return
+        end
+        UNDO.mobileUndoSource=source
+    end
+    local success
+    if tab==TAB_INTERNAL then success=undoAll(ship)
+    elseif tab==TAB_LAB then success=LAB.undo(ship)
+    else return end
+    playNativeSound(success and SOUND_UNDO or SOUND_FAIL)
+end
+-- Retain the event listener for compatibility with older tab definitions.
+-- The matching XML disables the desktop fixed-width Undo. The mobile
+-- binary may still draw its built-in Undo; that native visual uses our
+-- translated hitbox. The event remains a fallback for native dispatch.
 script.on_internal_event(Defines.InternalEvents.TABBED_WINDOW_UNDO,
     function(tab)
         if currentTab==tab and sessionOpen and Hyperspace.ships.player then
-            -- Each tab has its own Undo, with a single sound response.
-            local success
-            if tab==TAB_INTERNAL then success=undoAll(Hyperspace.ships.player)
-            elseif tab==TAB_LAB then success=LAB.undo(Hyperspace.ships.player)
-            else return Defines.Chain.CONTINUE end
-            playNativeSound(success and SOUND_UNDO or SOUND_FAIL)
+            UNDO.perform(Hyperspace.ships.player,tab,"native")
         end
         return Defines.Chain.CONTINUE
     end)
@@ -2521,6 +2753,8 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
         closeTicks=0
         tabRendered=true
         currentTab=nil
+        UNDO.area=nil
+        UNDO.mobileUndoSource=nil
         if tab~=TAB_INTERNAL and tab~=TAB_LAB then
             lastHoverKey=nil
             return -- Native buttons/tabs retain their own sounds.
@@ -2529,6 +2763,13 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
         -- Refresh only when drawing; clicks use the same offset as the
         -- latest visible frame, even if the language has just changed.
         LOCALE_LAYOUT.refresh()
+        local layoutKey=LOCALE_LAYOUT.profile..":"..tostring(LOCALE_LAYOUT.language)
+        if LOCALE_LAYOUT.logged~=layoutKey then
+            LOCALE_LAYOUT.logged=layoutKey
+            diagnostic("Layout "..layoutKey.." ("..LOCALE_LAYOUT.reason.."), offset "
+                ..LOCALE_LAYOUT.x..","..LOCALE_LAYOUT.y
+                .."; native Undo="..tostring(LOCALE_LAYOUT.useNativeUndo))
+        end
         local mouse=LOCALE_LAYOUT.mouse()
         local draw=tab==TAB_INTERNAL and drawInternal or LAB.draw
         if LOCALE_LAYOUT.x~=0 or LOCALE_LAYOUT.y~=0 then
@@ -2584,6 +2825,10 @@ local function handleMouseDown(isRefund)
     end
     local mouse=LOCALE_LAYOUT.mouse()
     local x,y=mouse.x,mouse.y
+    if UNDO.area and inside(x,y,UNDO.area) then
+        if not isRefund then UNDO.perform(ship,currentTab,"mouse") end
+        return Defines.Chain.PREEMPT
+    end
     if currentTab==TAB_LAB then
         return LAB.click(ship,x,y,isRefund)
     end
