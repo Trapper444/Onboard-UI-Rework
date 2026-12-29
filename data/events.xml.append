@@ -20,4 +20,35 @@
         <variable name="oui_lab_hold_drones" op="set" val="0"/>
         <variable name="oui_lab_transform_done" op="set" val="1"/>
     </event>
+    <!-- Ancient Activator: native awakening effects and original MV lore handoff. -->
+    <event name="OUI_AENWITHE_AWAKEN">
+        <text>You activate the key and slide it into the Ancient. The robotic being stirs to life, as 4 cubes raise off the ground and begin to orbit around it. Its singular eye, if you could call it that, lights up and immediately begins to scan the surrounding area.</text>
+        <remove name="HIDDEN ANCIENT_ACTIVATOR" />
+        <item_modify>
+            <item type="fuel" min="-5" max="-5" />
+        </item_modify>
+        <clearJumpEvent />
+        <choice hidden="true">
+            <text>Continue...</text>
+            <event load="ANCIENT_LORE_DUMP" />
+        </choice>
+    </event>
+    
+
+    <!-- Informational addon event registered by addon_icon.lua. -->
+    <event name="ADDON_ONBOARD_UI_REWORK">
+        <hover-text>ONBOARD UI REWORK
+Currently Enabled.
+Click to see more info.</hover-text>
+        <text>ONBOARD UI REWORK
+Developed by: Trapper444
+
+A quality of life mod that simplyfies the UI of the onboard menu and most of it's functions into the vanilla ship upgrade menu
+
+This mod was made by a person, and assisted with fixes and code errors by AI</text>
+        <choice>
+            <text id="continue"/>
+            <event/>
+        </choice>
+    </event>
 </FTL>
