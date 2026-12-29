@@ -1,4 +1,4 @@
--- Onboard UI Rework 1.0.8
+-- Onboard UI Rework 1.0.9
 -- Multiverse 5.5.1 / Hyperspace 1.23.2
 -- Hover for side-panel details. Left click purchases; right click refunds.
 -- Aether Tech, large resource icons, dependencies and global Undo.
@@ -717,7 +717,7 @@ local function inside(x, y, area)
 end
 
 local function diagnostic(value)
-    local line = "[Onboard UI 1.0.8] " .. value
+    local line = "[Onboard UI 1.0.9] " .. value
     if type(log) == "function" then log(line) else print(line) end
 end
 local function feedback(value, good)
@@ -4825,7 +4825,7 @@ local function snapshot(ship)
   local function validCap(n) return type(n)=="number" and n>=0 and n%1==0 and n<=32 end
   if not validCap(cap) or not validCap(dcap) then return end
   local result={rows={},counts={},weapons={},droneCounts={},cargo={},droneEntries={},
-    droneByUid={},nw=0,nd=0,nc=0,cap=cap,dcap=dcap,equip=equip,ship=ship}
+    nw=0,nd=0,nc=0,cap=cap,dcap=dcap,equip=equip,ship=ship}
   local occurrences={}
   local function item(id,loc,slot)
    if type(id)~="string" or id=="" then error("unknown equipment blueprint") end
@@ -4856,10 +4856,10 @@ local function snapshot(ship)
     item(id,"drone",i+1)
     -- MV's toggle-exploit-fix preserves destroyedTimer. Capture it
     -- before any native deletion, not through a dangling drone pointer.
-    local ok,uid,timer=pcall(function() return drone.selfId,drone.destroyedTimer end)
-    local entry={id=id,uid=ok and uid or nil,timer=ok and timer or nil,obj=drone}
+    local uidOK,uid=pcall(function() return drone.selfId end)
+    local timerOK,timer=pcall(function() return drone.destroyedTimer end)
+    local entry={id=id,uid=uidOK and uid or nil,timer=timerOK and timer or nil,obj=drone}
     result.droneEntries[#result.droneEntries+1]=entry
-    if entry.uid~=nil then result.droneByUid[entry.uid]=entry end
    end
   end
   for i=0,cargo:size()-1 do item(cargo[i],"cargo",nil) end
@@ -4897,11 +4897,62 @@ function MODULAR.canReplace(state,source,target,loc)
      and not MODULAR.canAdd(state,source.id,"drone") then return false end
  return true
 end
+function MODULAR.validTimer(value)
+ return type(value)=="number" and value==value and value~=math.huge and value~=-math.huge
+end
 local function timerReadable(state,id)
  for _,entry in ipairs(state.droneEntries) do
-  if entry.id==id and (type(entry.uid)~="number" or type(entry.timer)~="number") then return false end
+  if entry.id==id and not MODULAR.validTimer(entry.timer) then return false end
  end
  return true
+end
+-- Some drones/ports may not provide a distinct selfId for every entry.
+-- Verify the exact blueprint and the multiset of its destruction timers,
+-- independently of the UID of unrelated drones. A single removal or add
+-- must change exactly one timer; otherwise cancel and restore inventory.
+function MODULAR.timerDifference(larger,smaller,id)
+ if not timerReadable(larger,id) or not timerReadable(smaller,id) then return nil end
+ local diff={}
+ for _,d in ipairs(larger.droneEntries) do if d.id==id then bump(diff,d.timer,1) end end
+ for _,d in ipairs(smaller.droneEntries) do if d.id==id then bump(diff,d.timer,-1) end end
+ local value
+ for timer,n in pairs(diff) do
+  if n~=1 or value~=nil then return nil end
+  value=timer
+ end
+ return value
+end
+-- ShipManager:AddDrone returns the newly constructed Drone*. Prefer it
+-- after verifying the exact new inventory. Equipment reward APIs return
+-- no pointer, so use a unique matching timer / blueprint-specific UID.
+-- Never use a global UID map: another drone can share that identifier.
+function MODULAR.newDroneObject(old,now,id,returned,freshTimer)
+ if returned then
+  local ok,matches=pcall(function()
+   return returned.blueprint.name==id
+       and (freshTimer==nil or returned.destroyedTimer==freshTimer)
+  end)
+  if ok and matches then return returned end
+ end
+ if freshTimer==nil then return nil end
+ local candidates,unique={},{}
+ local oldUIDs,newUIDs={},{}
+ for _,d in ipairs(old.droneEntries) do
+  if d.id==id and MODULAR.validTimer(d.uid) then bump(oldUIDs,d.uid,1) end
+ end
+ for _,d in ipairs(now.droneEntries) do
+  if d.id==id then
+   if MODULAR.validTimer(d.uid) then bump(newUIDs,d.uid,1) end
+   if d.timer==freshTimer then candidates[#candidates+1]=d end
+  end
+ end
+ if #candidates==1 then return candidates[1].obj end
+ for _,d in ipairs(candidates) do
+  if MODULAR.validTimer(d.uid) and not oldUIDs[d.uid] and newUIDs[d.uid]==1 then unique[#unique+1]=d end
+ end
+ if #unique==1 then return unique[1].obj end
+ -- No ambiguous write into another already-owned duplicate.
+ return nil
 end
 local function safe(ship)
  local g=Hyperspace.App.gui
@@ -5027,18 +5078,54 @@ local function droneSprite(v,a)
  if not v.art and not v.imagePath then return false end
  local key="drone:"..(v.imagePath or v.art)
  if modeArtCache[key]==nil then
-  -- Base sprite naming in the native drone renderer. Check existence
-  -- before loading, including alternative port resource prefixes.
+  -- Native FTL resolves space-drone artwork under ship/drones/.
+  -- The 1.23.2 binary also uses _off and _charged variants. Try base
+  -- / normal first and support the resource prefixes used by ports.
   modeArtCache[key]=false
-  local paths=v.imagePath and {v.imagePath} or {"drones/"..v.art.."_base.png","drones/"..v.art..".png",
-      "drone/"..v.art.."_base.png","drone/"..v.art..".png"}
-  for _,path in ipairs(paths) do
-   local ok,exists=pcall(function() return Hyperspace.Resources:ImageExists(path) end)
-   if ok and exists then
-    local tex=loadTexture(path)
-    if tex then modeArtCache[key]=tex; break end
+  local paths,verified,unverified={},{},{}
+  if v.imagePath then paths[1]=v.imagePath
+  else
+   for _,folder in ipairs({"ship/drones/","drones/","drone/"}) do
+    for _,suffix in ipairs({"_base.png",".png","_on.png","_off.png","_charged.png"}) do
+     paths[#paths+1]=folder..v.art..suffix
+    end
    end
   end
+  local function exists(path)
+   local ok,found=pcall(function() return Hyperspace.Resources:ImageExists(path) end)
+   return ok and found==true
+  end
+  local function valid(path)
+   local tex=loadTexture(path)
+   if not tex then return nil end
+   local ok,w,h=pcall(function() return tex.width,tex.height end)
+   -- Prefer real textures; reject tiny missing-image placeholders and
+   -- invalid handles. Logical atlas images need not have a GL id.
+   if not ok or type(w)~="number" or type(h)~="number" or w<8 or h<8 or w>512 or h>512 then return nil end
+   local idOK,id=pcall(function() return tex.id end)
+   if idOK and type(id)=="number" and id<=0 then
+    local logicalOK,logical=pcall(function() return tex.isLogical end)
+    if not (logicalOK and logical) then return nil end
+   end
+   return tex
+  end
+  for _,path in ipairs(paths) do
+   local found=exists(path) or (path:sub(1,4)~="img/" and exists("img/"..path))
+   local list=found and verified or unverified
+   list[#list+1]=path
+  end
+  local function try(list)
+   for _,path in ipairs(list) do
+    local tex=valid(path)
+    if not tex then
+     if path:sub(1,4)=="img/" then tex=valid(path:sub(5)) else tex=valid("img/"..path) end
+    end
+    if tex then return tex end
+   end
+  end
+  -- Some builds do not index their atlased textures through ImageExists.
+  modeArtCache[key]=try(verified) or try(unverified) or false
+  if not modeArtCache[key] then diagnostic("Drone preview unavailable: "..v.id.." ("..tostring(v.imagePath or v.art)..")") end
  end
  local tex=modeArtCache[key]
  if not tex then return false end
@@ -5357,7 +5444,20 @@ local function applyBatch(ship,plans)
   local checkCargo=not (preferred==installed and (located(old,installed)[id] or 0)>0)
   local ok,err=pcall(function() ship:RemoveItem(id,checkCargo) end)
   if not ok then diagnostic("Equipment remove call failed: "..id.." ("..tostring(err)..")") end
-  if not read() or not equal(expected,now.counts) then
+  if not read() then return false end
+  -- A port may require the cargo-aware overload even for crew drones.
+  -- Retry only if no observable change and there is no matching cargo
+  -- copy that could be consumed instead of the selected installed one.
+  if installed=="drone" and not checkCargo and (old.cargo[id] or 0)==0
+      and equal(old.counts,now.counts) and equal(old.weapons,now.weapons)
+      and equal(old.droneCounts,now.droneCounts) and equal(old.cargo,now.cargo)
+      and safe(ship) then
+   diagnostic("Drone remove fallback: cargo-aware native call for "..id)
+   ok,err=pcall(function() ship:RemoveItem(id,true) end)
+   if not ok then diagnostic("Equipment remove fallback failed: "..id.." ("..tostring(err)..")") end
+   if not read() then return false end
+  end
+  if not equal(expected,now.counts) then
    diagnostic("Equipment remove verification failed: "..id.." from "..preferred)
    return false
   end
@@ -5371,13 +5471,11 @@ local function applyBatch(ship,plans)
   if not loc then return false end
   local timer
   if loc=="drone" then
-   for _,d in ipairs(old.droneEntries) do
-    if d.id==id and d.uid~=nil and not now.droneByUid[d.uid] then
-     if timer~=nil or type(d.timer)~="number" then return false end
-     timer=d.timer
-    end
+   timer=MODULAR.timerDifference(old,now,id)
+   if timer==nil then
+    diagnostic("Drone removed timer unavailable: "..id)
+    return false
    end
-   if timer==nil then return false end
   end
   return true,loc,timer
  end
@@ -5396,9 +5494,11 @@ local function applyBatch(ship,plans)
    return now and equal(old.counts,now.counts) and equal(old.weapons,now.weapons)
     and equal(old.droneCounts,now.droneCounts) and equal(old.cargo,now.cargo)
   end
+  local returnedDrone
   local function call(label,fn)
-   local ok,err=pcall(fn)
-   if not ok then diagnostic("Equipment add call failed: "..label.." "..id.." ("..tostring(err)..")") end
+   local ok,result=pcall(fn)
+   if not ok then diagnostic("Equipment add call failed: "..label.." "..id.." ("..tostring(result)..")") end
+   returnedDrone=ok and result or nil
    return read()~=nil
   end
   if kind=="drone" then
@@ -5408,7 +5508,7 @@ local function applyBatch(ship,plans)
    local primary
    if loc=="drone" and MODULAR.hasMethod(ship,"AddDrone") then
     primary="ShipManager:AddDrone"
-    if not call(primary,function() ship:AddDrone(bps[id],-1) end) then return false end
+    if not call(primary,function() return ship:AddDrone(bps[id],-1) end) then return false end
    elseif loc=="cargo" and MODULAR.hasMethod(old.equip,"AddToCargo") then
     primary="Equipment:AddToCargo"
     if not call(primary,function() old.equip:AddToCargo(id) end) then return false end
@@ -5431,22 +5531,20 @@ local function applyBatch(ship,plans)
   if loc=="drone" then
    -- Same anti-exploit invariant as MV's toggle-exploit-fix.lua:
    -- preserve the destroyed cooldown of the actual removed drone.
-   local added
-   for _,d in ipairs(now.droneEntries) do
-    if d.id==id and d.uid~=nil and not old.droneByUid[d.uid] then
-     if added then return false end
-     added=d
+   if not MODULAR.validTimer(timer) then return false end
+   local freshTimer=MODULAR.timerDifference(now,old,id)
+   -- Nothing to write when the engine already gave the correct cooldown.
+   if freshTimer~=timer then
+    local added=MODULAR.newDroneObject(old,now,id,returnedDrone,freshTimer)
+    if not added then
+     diagnostic("Drone timer identity unavailable: "..id)
+     return false
     end
+    local ok,err=pcall(function() added.destroyedTimer=timer end)
+    if not ok then diagnostic("Drone timer write failed: "..id.." ("..tostring(err)..")"); return false end
+    if not read() then return false end
    end
-   if not added or type(timer)~="number" then
-    diagnostic("Drone timer identity unavailable: "..id)
-    return false
-   end
-   local ok,err=pcall(function() added.obj.destroyedTimer=timer end)
-   if not ok then diagnostic("Drone timer write failed: "..id.." ("..tostring(err)..")"); return false end
-   if not read() then return false end
-   local d=now.droneByUid[added.uid]
-   if not d or d.timer~=timer then
+   if MODULAR.timerDifference(now,old,id)~=timer then
     diagnostic("Drone timer verification failed: "..id)
     return false
    end
@@ -5480,10 +5578,10 @@ local function applyBatch(ship,plans)
   -- removal mistakenly deleted several copies with different timers.
   local missing={}
   for _,d in ipairs(before.droneEntries) do
-   if d.id==id and type(d.timer)=="number" then bump(missing,d.timer,1) end
+   if d.id==id and MODULAR.validTimer(d.timer) then bump(missing,d.timer,1) end
   end
   for _,d in ipairs(now.droneEntries) do
-   if d.id==id and (missing[d.timer] or 0)>0 then bump(missing,d.timer,-1) end
+   if d.id==id and MODULAR.validTimer(d.timer) and (missing[d.timer] or 0)>0 then bump(missing,d.timer,-1) end
   end
   local timer
   for t in pairs(missing) do timer=math.max(timer or t,t) end
@@ -5543,6 +5641,12 @@ local function applyBatch(ship,plans)
  for id,n in pairs(consumed) do bump(expected,id,-n) end
  for id,n in pairs(gains) do bump(expected,id,n) end
  if not equal(expected,now.counts) then return fail("UNEXPECTED INVENTORY CHANGE") end
+ for _,r in ipairs(jobs) do
+  if r.source.kind=="drone" then
+   diagnostic("Drone mode committed: "..r.source.id.." -> "..r.target.id
+    .." ("..r.removedLoc..", cooldown="..tostring(r.removedTimer)..")")
+  end
+ end
  return true
 end
 
