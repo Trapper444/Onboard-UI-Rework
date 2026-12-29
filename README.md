@@ -15,4 +15,4 @@ This mod was made with the assistance of AI for coding checking and fixing
 Images were made by the creator with out any AI Assistance
 
 Install
-Copy the folder into FTL's mods directory and enable it in the FTL Mod Loader.
+Download the .zip File into the folder in the FTL's mods directory and enable it in the FTL Mod Loader.
