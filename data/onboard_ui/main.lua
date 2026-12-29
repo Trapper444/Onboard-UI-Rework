@@ -1,4 +1,4 @@
--- Onboard UI Rework 1.0.7
+-- Onboard UI Rework 1.0.8
 -- Multiverse 5.5.1 / Hyperspace 1.23.2
 -- Hover for side-panel details. Left click purchases; right click refunds.
 -- Aether Tech, large resource icons, dependencies and global Undo.
@@ -717,7 +717,7 @@ local function inside(x, y, area)
 end
 
 local function diagnostic(value)
-    local line = "[Onboard UI 1.0.7] " .. value
+    local line = "[Onboard UI 1.0.8] " .. value
     if type(log) == "function" then log(line) else print(line) end
 end
 local function feedback(value, good)
@@ -4825,7 +4825,7 @@ local function snapshot(ship)
   local function validCap(n) return type(n)=="number" and n>=0 and n%1==0 and n<=32 end
   if not validCap(cap) or not validCap(dcap) then return end
   local result={rows={},counts={},weapons={},droneCounts={},cargo={},droneEntries={},
-    droneByUid={},nw=0,nd=0,nc=0,cap=cap,dcap=dcap,equip=equip}
+    droneByUid={},nw=0,nd=0,nc=0,cap=cap,dcap=dcap,equip=equip,ship=ship}
   local occurrences={}
   local function item(id,loc,slot)
    if type(id)~="string" or id=="" then error("unknown equipment blueprint") end
@@ -4872,6 +4872,30 @@ local function located(state,loc)
 end
 local function kindOf(id)
  return byId[id] and byId[id].kind=="drone" and "drone" or "weapon"
+end
+-- ShipManager:AddDrone(bp, -1) creates a drone in the ship's actual
+-- DroneSystem (the same native entry point used by the HS ship generator).
+-- Equipment:AddDrone is the reward/UI path; on some builds its mounted
+-- result is not observable when called directly after Equipment closes.
+-- Keep it as a compatibility fallback, not the primary mounted path.
+function MODULAR.hasMethod(obj,name)
+ local ok,fn=pcall(function() return obj and obj[name] end)
+ return ok and type(fn)=="function"
+end
+function MODULAR.canAdd(state,id,loc)
+ if kindOf(id)~="drone" then return MODULAR.hasMethod(state.equip,"AddWeapon") end
+ if loc=="cargo" then
+  return MODULAR.hasMethod(state.equip,"AddToCargo") or MODULAR.hasMethod(state.equip,"AddDrone")
+ end
+ return MODULAR.hasMethod(state.ship,"AddDrone") or MODULAR.hasMethod(state.equip,"AddDrone")
+end
+function MODULAR.canReplace(state,source,target,loc)
+ if not MODULAR.canAdd(state,source.id,loc) or not MODULAR.canAdd(state,target.id,loc) then return false end
+ -- A cargo removal can displace identical equipped drones. They must be
+ -- restorable through the installed route before any item is removed.
+ if loc=="cargo" and source.kind=="drone" and (state.droneCounts[source.id] or 0)>0
+     and not MODULAR.canAdd(state,source.id,"drone") then return false end
+ return true
 end
 local function timerReadable(state,id)
  for _,entry in ipairs(state.droneEntries) do
@@ -4946,9 +4970,7 @@ local function changePlan(state,row,key)
  if v.group then
   target=byId[key]
   if not target or target.group~=v.group then return nil,"INCOMPATIBLE MODE" end
-  local addMethod=kindOf(target.id)=="drone" and "AddDrone" or "AddWeapon"
-  local api,available=pcall(function() return type(state.equip[addMethod])=="function" end)
-  if not api or not available then return nil,"NATIVE EQUIPMENT API UNAVAILABLE" end
+  if not MODULAR.canReplace(state,row.v,target,row.loc) then return nil,"NATIVE EQUIPMENT API UNAVAILABLE" end
  else
   target=modularTarget(v,key)
   if not target then return nil,"INCOMPATIBLE MODULE" end
@@ -5264,7 +5286,10 @@ function MODULAR.click(ship,x,y,isRefund)
      if isRefund then records[row.key]=nil; playNativeSound(SOUND_UNDO)
      else
       local plan,err=changePlan(state,row,b.key)
-      if plan then records=plan; playNativeSound(SOUND_SELECT)
+      if plan then
+       records=plan
+       if row.v.group then diagnostic("Equipment mode selection: "..row.v.id.." -> "..b.key.." ("..row.loc..")") end
+       playNativeSound(SOUND_SELECT)
       else diagnostic("Equipment selection blocked: "..tostring(err)); playNativeSound(SOUND_FAIL) end
      end
     end
@@ -5298,6 +5323,9 @@ local function applyBatch(ship,plans)
  local jobs,consumed,gains={}, {}, {}
  for _,r in pairs(plans) do
   if r.source.id~=r.target.id then
+   if r.source.group and not MODULAR.canReplace(before,r.source,r.target,r.loc) then
+    return false,"NATIVE EQUIPMENT API UNAVAILABLE: "..r.source.id.." -> "..r.target.id
+   end
    jobs[#jobs+1]=r
    bump(consumed,r.source.id,1); bump(gains,r.target.id,1)
   end
@@ -5316,9 +5344,8 @@ local function applyBatch(ship,plans)
    ids[id]=true
    bps[id]=getBlueprint(id)
    if not bps[id] then return false,"MISSING BLUEPRINT: "..id end
-   local method=kindOf(id)=="drone" and "AddDrone" or "AddWeapon"
-   if type(before.equip[method])~="function" then return false,"NATIVE ADD API UNAVAILABLE" end
-   if kindOf(id)=="drone" and not timerReadable(before,id) then return false,"DRONE STATE UNAVAILABLE" end
+   if kindOf(id)=="weapon" and not MODULAR.canAdd(before,id,"weapon") then return false,"NATIVE ADD API UNAVAILABLE" end
+   if kindOf(id)=="drone" and not timerReadable(before,id) then return false,"DRONE STATE UNAVAILABLE: "..id end
   end
  end
  local now=before
@@ -5328,8 +5355,12 @@ local function applyBatch(ship,plans)
   local expected=copy(old.counts); bump(expected,id,-1)
   local installed=kindOf(id)
   local checkCargo=not (preferred==installed and (located(old,installed)[id] or 0)>0)
-  pcall(function() ship:RemoveItem(id,checkCargo) end)
-  if not read() or not equal(expected,now.counts) then return false end
+  local ok,err=pcall(function() ship:RemoveItem(id,checkCargo) end)
+  if not ok then diagnostic("Equipment remove call failed: "..id.." ("..tostring(err)..")") end
+  if not read() or not equal(expected,now.counts) then
+   diagnostic("Equipment remove verification failed: "..id.." from "..preferred)
+   return false
+  end
   local loc
   for _,where in ipairs({"weapon","drone","cargo"}) do
    if (located(now,where)[id] or 0)<(located(old,where)[id] or 0) then
@@ -5361,11 +5392,42 @@ local function applyBatch(ship,plans)
   if (forceCargo and old.nc>=4) or (not forceCargo and n>=cap) then return false end
   local loc=forceCargo and "cargo" or kind
   local expectedLoc=copy(located(old,loc)); bump(expectedLoc,id,1)
-  pcall(function()
-   if kind=="drone" then old.equip:AddDrone(bps[id],true,forceCargo)
-   else old.equip:AddWeapon(bps[id],true,forceCargo) end
-  end)
-  if not read() or not equal(expected,now.counts) or not equal(expectedLoc,located(now,loc)) then return false end
+  local function unchanged()
+   return now and equal(old.counts,now.counts) and equal(old.weapons,now.weapons)
+    and equal(old.droneCounts,now.droneCounts) and equal(old.cargo,now.cargo)
+  end
+  local function call(label,fn)
+   local ok,err=pcall(fn)
+   if not ok then diagnostic("Equipment add call failed: "..label.." "..id.." ("..tostring(err)..")") end
+   return read()~=nil
+  end
+  if kind=="drone" then
+   -- Use the ship's native installation API for mounted drones. The
+   -- actual game engine uses -1 for an automatically selected slot.
+   -- For cargo use the named cargo route; never install it accidentally.
+   local primary
+   if loc=="drone" and MODULAR.hasMethod(ship,"AddDrone") then
+    primary="ShipManager:AddDrone"
+    if not call(primary,function() ship:AddDrone(bps[id],-1) end) then return false end
+   elseif loc=="cargo" and MODULAR.hasMethod(old.equip,"AddToCargo") then
+    primary="Equipment:AddToCargo"
+    if not call(primary,function() old.equip:AddToCargo(id) end) then return false end
+   end
+   -- Older ports may lack the preferred entry point or do nothing.
+   -- Retry only if the complete inventory is still unchanged. Never
+   -- add a second item after a partial/misplaced native mutation.
+   if not primary or unchanged() then
+    if not MODULAR.hasMethod(old.equip,"AddDrone") or not safe(ship) then return false end
+    if primary then diagnostic("Drone add fallback: "..primary.." had no inventory effect for "..id) end
+    if not call("Equipment:AddDrone",function() old.equip:AddDrone(bps[id],true,forceCargo) end) then return false end
+   end
+  else
+   if not call("Equipment:AddWeapon",function() old.equip:AddWeapon(bps[id],true,forceCargo) end) then return false end
+  end
+  if not now or not equal(expected,now.counts) or not equal(expectedLoc,located(now,loc)) then
+   diagnostic("Equipment add verification failed: "..id.." into "..loc)
+   return false
+  end
   if loc=="drone" then
    -- Same anti-exploit invariant as MV's toggle-exploit-fix.lua:
    -- preserve the destroyed cooldown of the actual removed drone.
@@ -5376,11 +5438,18 @@ local function applyBatch(ship,plans)
      added=d
     end
    end
-   if not added or type(timer)~="number" then return false end
-   local ok=pcall(function() added.obj.destroyedTimer=timer end)
-   if not ok or not read() then return false end
+   if not added or type(timer)~="number" then
+    diagnostic("Drone timer identity unavailable: "..id)
+    return false
+   end
+   local ok,err=pcall(function() added.obj.destroyedTimer=timer end)
+   if not ok then diagnostic("Drone timer write failed: "..id.." ("..tostring(err)..")"); return false end
+   if not read() then return false end
    local d=now.droneByUid[added.uid]
-   if not d or d.timer~=timer then return false end
+   if not d or d.timer~=timer then
+    diagnostic("Drone timer verification failed: "..id)
+    return false
+   end
   end
   return true
  end
@@ -5482,6 +5551,8 @@ function MODULAR.tick(ship)
  local gui=Hyperspace.App.gui
  if sessionOpen or gui.menu_pause or gui.event_pause or gui.choiceBoxOpen then return end
  local plans=pending; pending=nil
+ local count=0; for _ in pairs(plans) do count=count+1 end
+ diagnostic("Weapon Interactions committing "..count.." selection(s)")
  local ok,success,err=pcall(applyBatch,ship,plans)
  diagnostic(ok and success and "Weapon Interactions configuration committed" or "Weapon Interactions configuration cancelled: "..tostring(ok and err or success))
 end
