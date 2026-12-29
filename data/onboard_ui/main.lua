@@ -1,13 +1,15 @@
--- Onboard UI Rework 0.6.0
+-- Onboard UI Rework 1.0.7
 -- Multiverse 5.5.1 / Hyperspace 1.23.2
 -- Hover for side-panel details. Left click purchases; right click refunds.
 -- Aether Tech, large resource icons, dependencies and global Undo.
 -- Free [X] conversions use their own button; reservations last until ACCEPT.
 -- Full Crew Lab: facility, species, primary, secondary and transformation research.
+-- Mission Report: native ship/crew sprites and persistent unread records.
 -- The original MV events are not replaced.
 
 local TAB_INTERNAL = "oui_internal"
 local TAB_LAB = "oui_lab"
+local TAB_REPORT = "oui_rep"
 
 -- PLATFORM / LOCALIZED WINDOW ALIGNMENT (Hyperspace 1.23.2).
 -- The native TabbedWindow draws the background at its own position.
@@ -448,11 +450,11 @@ end
 
 -- PUBLIC COMPATIBILITY API (v1)
 -- Other mods should load their compatibility Lua AFTER this file, then call
--- mods.onboard_ui.registerSystem / registerUpgrade / registerSpecies /
--- registerResearch during script loading. The registration window closes at
+-- functions in mods.onboard_ui for upgrades, research, Morph families/forms,
+-- modules/modular families and equipment modes. The registration window closes at
 -- the first ship-menu render so that live transactions cannot shift cards.
 -- Each function returns true on success, or false and a readable error.
--- The examples in COMPATIBILITY_v0.5.7.md use fictional blueprint IDs.
+-- The compatibility guide uses fictional blueprint IDs.
 -- The API adds menu entries only: define the actual systems, crew, hidden
 -- augments, markers, external augments and their effects in your own mod.
 -- Never use visible display names instead of exact blueprint IDs.
@@ -683,14 +685,18 @@ local function pageForCategory(visible,key)
         if cat.key==key then return math.floor((i-1)/CATEGORY_SLOTS)*CATEGORY_SLOTS end
     end
 end
-local function changePage(visible,direction)
+-- Shared circular page calculation; each tab keeps its own selection.
+local function nextCategoryPage(visible,currentOffset,direction)
     local n=math.floor(maxOffset(visible)/CATEGORY_SLOTS)+1
-    if n<=1 then return false end
-    local page=math.floor(categoryOffset/CATEGORY_SLOTS)
-    -- Lua modulo: left from the first page wraps to the last;
-    -- right from the last page wraps to the first.
-    categoryOffset=((page+direction)%n)*CATEGORY_SLOTS
-    selectedCategory=visible[categoryOffset+1].key
+    if n<=1 then return nil end
+    local page=math.floor(currentOffset/CATEGORY_SLOTS)
+    local nextOffset=((page+direction)%n)*CATEGORY_SLOTS
+    return nextOffset,visible[nextOffset+1].key
+end
+local function changePage(visible,direction)
+    local nextOffset,key=nextCategoryPage(visible,categoryOffset,direction)
+    if nextOffset==nil then return false end
+    categoryOffset,selectedCategory=nextOffset,key
     return true
 end
 local function dismantleArea(card)
@@ -711,7 +717,7 @@ local function inside(x, y, area)
 end
 
 local function diagnostic(value)
-    local line = "[Onboard UI 0.6.0] " .. value
+    local line = "[Onboard UI 1.0.7] " .. value
     if type(log) == "function" then log(line) else print(line) end
 end
 local function feedback(value, good)
@@ -865,14 +871,14 @@ local function isRemovedArm(u)
 end
 -- Actual incompatibilities, separate from insufficient resources or system level.
 -- Use the same criteria to block purchases and color their indicators.
-local function incompatibilityReason(ship,u)
+local function incompatibilityReason(ship,u,ignoreLaterExternal)
     if u.kind=="arm" and installedLevel(ship,u)==0 and armOccupied(ship) then
         return "ARM SLOT OCCUPIED"
     end
     if u.conflicts then
         for _,id in ipairs(u.conflicts) do
             local pending=journal[id]
-            if hasEquipment(ship,id) or (pending and (pending.externalCount or 0)>0) then
+            if hasEquipment(ship,id) or (not ignoreLaterExternal and pending and (pending.externalCount or 0)>0) then
                 return u.conflictReason
             end
         end
@@ -883,6 +889,14 @@ local function incompatibilityReason(ship,u)
     if u.maximumSystem and realSystemLevel(ship,u.system)>u.maximumSystem then
         return u.systemConflictReason or "INCOMPATIBLE SYSTEM LEVEL"
     end
+end
+-- MV's stock [X] branch is independent of the paid branch, including
+-- maximum system levels and equivalent/incompatible augments. The exact
+-- external source is still mandatory, and max copies/system/safety remain.
+-- Do not silently change the conflict policy of third-party extensions.
+local function conversionConflict(ship,u,source)
+    if source and EXTERNAL_SOURCES[u.id]==source and u.external==source then return nil end
+    return incompatibilityReason(ship,u)
 end
 -- convert=false: normal paid purchase, even if an external copy exists.
 -- convert=true: only the conversion button, with no resource charge.
@@ -902,7 +916,9 @@ local function purchaseState(ship, upgrade, convert)
     if upgrade.kind=="arm" and isRemovedArm(upgrade) then
         return false,"USE RESTORE BUTTON"
     end
-    local conflict=incompatibilityReason(ship,upgrade)
+    local conflict
+    if convert then conflict=conversionConflict(ship,upgrade,upgrade.external)
+    else conflict=incompatibilityReason(ship,upgrade) end
     if conflict then return false,conflict end
     local allowed,reason=requirementStatus(ship,upgrade,convert)
     if not allowed then return false,reason end
@@ -1170,7 +1186,10 @@ local function commitNativeUpgrades(ship)
         if u.kind=="systemLevel" and record and record.native then
             local before=realSystemLevel(ship,u.system)
             local success=false
-            if before==u.required and not incompatibilityReason(ship,u) then
+            -- If level 3 was reserved before a free Shadow Weaponry
+            -- conversion, execute that valid earlier reservation first.
+            -- A real installed conflict still blocks the native upgrade.
+            if before==u.required and not incompatibilityReason(ship,u,true) then
                 local ok,err=pcall(function()
                     ship:GetSystem(u.system):UpgradeSystem(u.targetLevel-before)
                 end)
@@ -1197,7 +1216,7 @@ local function commitOneExternal(ship,u,source)
     local installed,cargo,cargoKnown=externalInventory(ship,source)
     local sourceBefore=installed+cargo
     local before=actualAugLevel(ship,u)
-    if sourceBefore<=0 or before>=u.max or incompatibilityReason(ship,u)
+    if source~=u.external or sourceBefore<=0 or before>=u.max or conversionConflict(ship,u,source)
         or Hyperspace.App.gui.dangerLocation or ship.bJumping
         or (u.system and u.kind~="artillery" and not ship:HasSystem(u.system))
         or (u.kind=="artillery" and ship.artillerySystems:size()==0) then
@@ -1327,12 +1346,13 @@ local function drawTitle(x,y,value,width)
     left(font,x,y,value,color(1,1,1))
 end
 -- Wrap descriptions to their measured width without breaking words.
-local function wrapBody(value,width)
+local function wrapBody(value,width,font)
+    font=font or FONT_BODY
     local lines={}
     local line=""
     for word in value:gmatch("%S+") do
         local nextLine=line=="" and word or line.." "..word
-        if line~="" and textWidth(FONT_BODY,nextLine)>width then
+        if line~="" and textWidth(font,nextLine)>width then
             lines[#lines+1]=line
             line=word
         else
@@ -1356,12 +1376,6 @@ end
 local function frame(a,border,fill)
     rect(a.x,a.y,a.w,a.h,border)
     rect(a.x+1,a.y+1,a.w-2,a.h-2,fill)
-end
-local function button(a,title,enabled,mouse,p,accent)
-    local hover = enabled and inside(mouse.x,mouse.y,a)
-    frame(a,enabled and accent or p.edge,
-        enabled and (hover and p.hover or p.blue) or p.dim)
-    center(FONT_BODY,a.x+a.w/2,a.y+10,title,enabled and p.white or p.muted)
 end
 
 -- Independent cache for installed system and resource textures.
@@ -1486,9 +1500,15 @@ end
 -- Reuse the actual game TextButton, its font, text key and base texture,
 -- but measure the localized label and enlarge its rectangle as needed.
 -- Only the centre of the base image stretches; its corners stay intact.
--- These coordinates match the original English button. The surrounding
--- render translation and inverse mouse mapping also apply to this button.
-local UNDO={x=358,y=558,h=32,minW=97,maxW=330,padding=24}
+-- Native anchor matches the confirmed mobile build. The custom desktop
+-- artwork needs a small independent inset correction (logical pixels),
+-- calibrated against the mobile reference: right 1, up 2. The base,
+-- TextButton and hitbox must always use the same corrected rectangle.
+-- Do not change the native anchor when adjusting desktop alignment.
+local UNDO={
+    x=358,y=558,h=32,minW=97,maxW=330,padding=24,
+    desktopDx=1,desktopDy=-2,
+}
 function UNDO.label()
     local ok,label=pcall(function()
         return Hyperspace.Text:GetText("button_undo")
@@ -1511,6 +1531,17 @@ function UNDO.measure(font,label)
 end
 function UNDO.layout()
     local label=UNDO.label()
+    local desktop=LOCALE_LAYOUT.profile~="mobile"
+    local x=UNDO.x+(desktop and UNDO.desktopDx or 0)
+    local y=UNDO.y+(desktop and UNDO.desktopDy or 0)
+    -- The native font measurement is only needed when the label, language
+    -- or local anchor changes, not on every rendered frame.
+    local cached=UNDO.geometry
+    if cached and cached.raw==label and cached.language==LOCALE_LAYOUT.language
+        and cached.area.x==x and cached.area.y==y then
+        return cached.label,cached.font,cached.area
+    end
+    local rawLabel=label
     local font=4 -- Same font as the native Hyperspace Undo button.
     local limit=UNDO.maxW-UNDO.padding
     if UNDO.measure(font,label)>limit then
@@ -1532,7 +1563,9 @@ function UNDO.layout()
     end
     local w=math.max(UNDO.minW,math.min(UNDO.maxW,
         math.ceil(UNDO.measure(font,label)+UNDO.padding)))
-    return label,font,{x=UNDO.x,y=UNDO.y,w=w,h=UNDO.h}
+    local area={x=x,y=y,w=w,h=UNDO.h}
+    UNDO.geometry={raw=rawLabel,language=LOCALE_LAYOUT.language,label=label,font=font,area=area}
+    return label,font,area
 end
 function UNDO.drawBase(a)
     local tex=loadTexture("upgradeUI/buttons_undo_base.png")
@@ -1560,8 +1593,10 @@ function UNDO.drawBase(a)
     return false
 end
 function UNDO.prepare(label,font,a)
-    if UNDO.cachedLabel==label and UNDO.cachedFont==font and UNDO.cachedWidth==a.w then return end
+    if UNDO.cachedLabel==label and UNDO.cachedFont==font and UNDO.cachedWidth==a.w
+        and UNDO.cachedX==a.x and UNDO.cachedY==a.y then return end
     UNDO.cachedLabel,UNDO.cachedFont,UNDO.cachedWidth=label,font,a.w
+    UNDO.cachedX,UNDO.cachedY=a.x,a.y
     UNDO.native,UNDO.text=nil,nil
     local ok,button,text=pcall(function()
         local value=Hyperspace.TextString(label,true)
@@ -1811,7 +1846,6 @@ local function drawInternal(ship,mouse)
 
     -- System selectors are not native tabs and do not modify the journal.
     -- Track the system key, not its visible index.
-    clampOffset(visible)
     local canPage=maxOffset(visible)>0
     drawArrow(PREV_CATEGORY,-1,canPage,mouse,p)
     drawArrow(NEXT_CATEGORY,1,canPage,mouse,p)
@@ -2457,6 +2491,7 @@ local function settleTransform(ship,success,reason)
     diagnostic(success and ("Lab transformed: "..tx.item.id)
         or ("Lab transformation cancelled, refunded: "..tostring(reason)))
 end
+function LAB.busy() return pendingTransform~=nil end
 function LAB.tick(ship)
     if not pendingTransform or not ship then return end
     local tx=pendingTransform
@@ -2543,10 +2578,9 @@ local function labDetails(ship,u,p)
     info.draw()
 end
 local function changeLabPage(visible,direction)
-    local n=math.floor(maxOffset(visible)/CATEGORY_SLOTS)+1
-    if n<=1 then return false end
-    offset=((math.floor(offset/CATEGORY_SLOTS)+direction)%n)*CATEGORY_SLOTS
-    selected=visible[offset+1].key
+    local nextOffset,key=nextCategoryPage(visible,offset,direction)
+    if nextOffset==nil then return false end
+    offset,selected=nextOffset,key
     return true
 end
 -- Lab: each research option has a single level. Use two shorter columns
@@ -2654,6 +2688,3238 @@ function LAB.click(ship,x,y,isRefund)
 end
 end
 
+-- MISSION REPORT (read-only game records, with separate unread markers).
+-- Load the already patched MV event file via the HS 1.23.2 resource API.
+-- The original event choices are the canonical data: labels, exact signed
+-- requirements/ranges, and lore. Never execute events or change MV flags.
+-- Only our namespaced per-run variables record whether a card was read.
+local REPORT={}
+do
+local categories={
+    {title="Reputation",event="STORAGE_CHECK_STATUS_NOTORIETY"},
+    {title="Bosses",event="STORAGE_CHECK_STATUS_BOSS"},
+    {title="Renegades",event="STORAGE_CHECK_STATUS_MV"},
+    {title="Crew",event="STORAGE_CHECK_STATUS_CREW"},
+    {title="Transports",event="STORAGE_CHECK_STATUS_LOOT"},
+}
+local SOURCE="data/events_special_storage.xml"
+local catalog=nil
+-- Reputation variants are grouped by the original MV variable. A zero
+-- value stays hidden until that faction has previously appeared in this
+-- run; an already recorded faction can subsequently return to neutral.
+local reputationGroups={}
+-- These three factions use positive reputation (rather than positive
+-- notoriety). Invert the visual severity bands, not the saved MV value.
+-- Add any custom positive-reputation variable to this table.
+local positiveReputation={rep_comb_smuggler=true,rep_comb_merc=true,rep_comb_slaver=true}
+local selected,page,focus,detailPage=1,0,nil,0
+local frameState=nil
+local DETAIL_LINES=19
+-- Two columns in every category. Large hull cards need two rows; crew
+-- cards have a portrait column; reputation keeps the compact list.
+local layouts={
+    {size=10,h=55,step=61,kind="reputation"},
+    {size=4,h=146,step=151,kind="ship"},
+    {size=4,h=146,step=151,kind="ship"},
+    {size=6,h=96,step=101,kind="crew"},
+    {size=4,h=146,step=151,kind="ship"},
+}
+-- Reference existing MV hull graphics by their verified blueprint img
+-- stems. Enemy hulls normally live in ships_glow/ or ships_noglow/;
+-- ship/ is the player hull fallback. Do not redistribute artwork.
+-- Add a custom report flag here to give its record a hull sprite.
+-- For MV encounters sharing a variable across variants, use a canonical
+-- encounter hull. DA-SR 12 draws a representative stealth destroyer
+-- from its original random stealth ship list.
+local shipImages={
+    ach_boss_mfkgunboat="mu_rebel_artillery_selite",
+    ach_boss_construction="boss_3",
+    ach_boss_engineermother="mu_engineer_mothership",
+    ach_boss_autodread="mu_auto_dread",
+    ach_boss_cura="mu_estate_cruiser",
+    ach_boss_stealth="mu_stealth_destroyer",
+    ach_boss_mildread="mu_militia_dread",
+    ach_boss_milcruiser="mu_militia_cruiser",
+    ach_boss_harmony="mu_engi_cruiser",
+    ach_boss_osmian="mu_osmian_cruiser",
+    ach_boss_zone="mu_zonekeeper",
+    ach_boss_monkprophet="mu_zoltan_prophet",
+    ach_boss_orchidcruiser="mu_orchid_cruiser",
+    ach_boss_vampcruiser="mu_cultivator_cruiser",
+    ach_boss_donut="mu_shell_donut",
+    ach_boss_delta="mu_shell_lab_alpha",
+    ach_boss_morph="mu_morph_cruiser",
+    ach_boss_rockcruiser="mu_rock_cruiser_boss",
+    ach_boss_lostsun="mu_lostsun_cruiser",
+    ach_boss_vortigon="mu_cultist_boss",
+    ach_boss_kazaaak="mu_mantis_cruiser",
+    ach_boss_bishop="mu_bishop_cruiser",
+    ach_boss_suzzycruiser="mu_suzerain_cruiser",
+    ach_boss_dianesh="mu_crystal_cruiser",
+    ach_boss_pleasurebarge="mu_pleasure_barge",
+    ach_boss_hacker="mu_hacker_cruiser",
+    ach_boss_slocknog="mu_slug_cruiser",
+    ach_boss_nights="mu_black_raven",
+    ach_boss_clancruiser="mu_clan_cruiser",
+    ach_boss_hektarloyalty="mu_hektar_boss",
+    ach_boss_cealaformer="mu_coalition_cealaformer",
+    ach_boss_turban="mu_coalition_cruiser",
+    ach_boss_beaconeater="mu_lanius_beacon_eater",
+    ach_boss_augcruiser="mu_aug_cruiser",
+    ach_boss_deathbringer="mu_angel_death",
+    ach_boss_tuco="mu_tuco",
+    ach_boss_smugglergun="mu_smuggler_gunboat",
+    ach_boss_a55="mu_a5540l3",
+    ach_boss_ghostflag="mu_ghost_flagship",
+    ach_boss_salvager="mu_dynasty_salvager",
+    ach_boss_salt="mu_salt_cruiser",
+    ach_boss_casino="mu_casino_enforcer",
+    ach_boss_brood="mu_brood_cruiser",
+    ach_boss_leechdread="mu_leech_dread",
+    ach_boss_revcruiser="mu_leech_cruiser_alkram",
+    ach_boss_dread="mu_ancient_dreadnaught",
+    ach_boss_royaldread="mu_royal_dreadnaught",
+    ach_mv_kestrel="mt_boss_kestrel",
+    ach_mv_fed="mt_boss_fed",
+    ach_mv_stealth="mt_boss_stealth",
+    ach_mv_engineer="mt_boss_engineer",
+    ach_mv_mvrebel="mt_boss_mvrebel",
+    ach_mv_tuco="mt_boss_tuco",
+    ach_mv_engi="mt_boss_engi",
+    ach_mv_separatist="mt_boss_separatist",
+    ach_mv_zoltan="mt_boss_zoltan",
+    ach_mv_monk="mt_boss_monk",
+    ach_mv_dusk="mt_boss_duskbringer",
+    ach_mv_mantis="mt_boss_mantis",
+    ach_mv_freeman="mt_boss_freemantis",
+    ach_mv_rock="mt_boss_rock",
+    ach_mv_lostsun="mt_boss_lostsun",
+    ach_mv_crystal="mt_boss_crystal",
+    ach_mv_slug="mt_boss_slug",
+    ach_mv_clan="mt_boss_clansmen",
+    ach_mv_lanius="mt_boss_lanius",
+    ach_mv_orchid="mt_boss_orchid",
+    ach_mv_vampweed="mt_boss_vampweed",
+    ach_mv_shell="mt_boss_shell",
+    ach_mv_leech="mt_boss_leech",
+    ach_mv_coalition="mt_boss_coalition",
+    ach_mv_equinoid="mts_boss_horse",
+    ach_mv_mfk="mts_boss_mfk",
+    ach_mv_spider="mts_boss_spider",
+    ach_mv_angel="mts_boss_angel",
+    ach_mv_osmian="mts_boss_osmian",
+    ach_mv_salt="mts_boss_salt",
+    ach_mv_sylvan="mts_boss_sylvan",
+    ach_mv_hektar="mts_boss_hektar",
+    ach_mv_morph="mts_boss_morph",
+    ach_trans_union="mu_union_transport",
+    ach_trans_militia="mu_militia_transport",
+    ach_trans_fed="mu_fed_transport",
+    ach_trans_rebel="mu_rebel_transport",
+    ach_trans_jerry="mu_rebel_transport",
+    ach_trans_auto="mu_auto_transport",
+    ach_trans_stargrove="mu_ghost_siren_transport",
+    ach_trans_engi="mu_engi_transport_a",
+    ach_trans_separatist="mu_engi_transport_b",
+    ach_trans_zoltan="mu_zoltan_transport",
+    ach_trans_duskbringer="mu_dusk_transport",
+    ach_trans_mantis="mu_mantis_transport",
+    ach_trans_freemantis="mu_freemantis_transport_elite",
+    ach_trans_orchid="mu_orchid_transport",
+    ach_trans_vampweed="mu_vampweed_transport",
+    ach_trans_dynasty="mu_dynasty_transport",
+    ach_trans_crystal="mu_crystal_transport_a",
+    ach_trans_rock="mu_rock_transport",
+    ach_trans_lostsun="mu_lostsun_transport",
+    ach_trans_slug="mu_slug_transport_a",
+    ach_trans_clan="mu_clan_hauler",
+    ach_trans_shell="mu_shell_transport",
+    ach_trans_coalition="mu_coalition_transport",
+    ach_trans_lanius="mu_lanius_transport_a",
+    ach_trans_leech="mu_leech_transport",
+    ach_trans_aug="mu_aug_transport",
+    ach_trans_ancient="mu_ancient_transport",
+    ach_trans_royal="mu_royal_transport",
+    ach_trans_cultist="mu_cultist_transport",
+    ach_trans_hektar="mu_hektar_transport",
+    ach_trans_estate="mu_estate_cargo",
+}
+-- Add custom crew record flags here, mapped to their actual crewBlueprint
+-- name. Both Symbiote profiles share the one combined crew blueprint.
+local crewBlueprints={
+    ach_crew_haynes="unique_haynes",
+    ach_crew_tully="unique_tully",
+    ach_crew_a55="a55",
+    ach_crew_jerry="unique_jerry",
+    ach_crew_ellie="unique_ellie",
+    ach_crew_stephan="unique_ellie_stephan",
+    ach_crew_turzil="unique_turzil",
+    ach_crew_symbiote="unique_symbiote",
+    ach_crew_anurak="unique_anurak",
+    ach_crew_devorak="unique_devorak",
+    ach_crew_mafan="unique_mafan",
+    ach_crew_freddy="unique_freddy",
+    ach_crew_kazaaak="unique_kaz",
+    ach_crew_ariadne="unique_ariadne",
+    ach_crew_vortigon="unique_vortigon",
+    ach_crew_tuco="unique_tuco",
+    ach_crew_dianesh="unique_dianesh",
+    ach_crew_ruwen="unique_ruwen",
+    ach_crew_nights="unique_nights",
+    ach_crew_slocknog="unique_slocknog",
+    ach_crew_irwin="unique_irwin",
+    ach_crew_billy="unique_billy",
+    ach_crew_sylvan="unique_sylvan",
+    ach_crew_beacon="unique_eater",
+    ach_crew_anointed="unique_anointed",
+    ach_crew_dessius="unique_dessius",
+    ach_crew_mayeb="unique_mayeb",
+    ach_crew_ivar="unique_ivar",
+    ach_crew_tyerel="unique_tyerel",
+    ach_crew_alkali="unique_alkali",
+    ach_crew_alkram="unique_alkram",
+    ach_crew_tyrdeo="unique_tyrdeo",
+    ach_crew_tony="unique_tonysr",
+    ach_crew_obyn="unique_obyn",
+    ach_crew_aenwithe="unique_wither",
+    ach_crew_queen="unique_queen",
+    ach_crew_guntput="unique_guntput",
+    ach_crew_metyunt="unique_metyunt",
+    ach_crew_ooj="unique_ooj",
+}
+local reportCrewCache={}
+local reportShipCache={}
+local spriteFailures={}
+local snapshot,unreadCategories=nil,nil
+local anyUnread=false
+
+local LIST_PREV={x=350,y=515,w=25,h=34}
+local LIST_NEXT={x=875,y=515,w=25,h=34}
+local DETAIL_PREV={x=954,y=515,w=25,h=34}
+local DETAIL_NEXT={x=1217,y=515,w=25,h=34}
+local DETAIL_AREA={x=940,y=121,w=316,h=438}
+local function tabArea(i)
+    return {x=350+(i-1)*110,y=170,w=106,h=34}
+end
+local function rowArea(i,index)
+    local layout=layouts[index or selected]
+    return {x=350+((i-1)%2)*280,y=210+math.floor((i-1)/2)*layout.step,w=270,h=layout.h}
+end
+local function trim(s)
+    return (s:gsub("^%s+",""):gsub("%s+$",""))
+end
+local function attributes(text)
+    local a={}
+    for name,quote,value in text:gmatch("([%w_:%-]+)%s*=%s*([\"'])(.-)%2") do a[name]=value end
+    return a
+end
+local function decode(text)
+    local named={amp="&",lt="<",gt=">",quot='"',apos="'",nbsp=" "}
+    return (text:gsub("&([%w#]+);",function(entity)
+        if named[entity] then return named[entity] end
+        local n
+        if entity:sub(1,2)=="#x" then n=tonumber(entity:sub(3),16)
+        elseif entity:sub(1,1)=="#" then n=tonumber(entity:sub(2)) end
+        if n then
+            local ok,ch=pcall(function() return utf8.char(n) end)
+            if ok then return ch end
+        end
+        return "&"..entity..";"
+    end))
+end
+local function resolveText(value,attr,preserveLines)
+    if attr.id then
+        local ok,translated=pcall(function() return Hyperspace.Text:GetText(attr.id) end)
+        if ok and type(translated)=="string" and translated~="" and translated~=attr.id then
+            value=translated
+        end
+    end
+    value=decode(value):gsub("\r\n","\n"):gsub("\r","\n")
+    if preserveLines then
+        local parts={}
+        for line in (value.."\n"):gmatch("(.-)\n") do
+            parts[#parts+1]=trim((line:gsub("[\t ]+"," ")))
+        end
+        return trim(table.concat(parts,"\n"))
+    end
+    return trim((value:gsub("%s+"," ")))
+end
+-- Narrow XML reader: MV report events contain top-level choices, literal
+-- or text-id labels, and optional nested-event lore. Unrelated XML is
+-- never interpreted, and nested "Return" choices are not report records.
+-- Parse attributes rather than assuming their order; skip comments and
+-- preserve duplicate requirement IDs (some unlock two different profiles).
+local function parseCategory(source,eventName)
+    local pos,start=1,nil
+    while true do
+        local a,b,raw=source:find("<event%s+([^<>]*)>",pos)
+        if not a then break end
+        if attributes(raw).name==eventName and not raw:match("/%s*$") then
+            start=b+1
+            break
+        end
+        pos=b+1
+    end
+    if not start then return nil,"event not found: "..eventName end
+    local entries,eventDepth,choiceDepth,current={},1,0,nil
+    pos=start
+    while pos<=#source do
+        local a,b,closing,tag,raw=source:find("<(/?)([%w_:%-]+)([^<>]*)>",pos)
+        if not a then break end
+        pos=b+1
+        local selfClosing=raw:match("/%s*$")~=nil
+        if tag=="event" then
+            if closing=="/" then
+                eventDepth=eventDepth-1
+                if eventDepth==0 then return entries end
+            elseif not selfClosing then eventDepth=eventDepth+1 end
+        elseif tag=="choice" then
+            if closing=="/" then
+                if choiceDepth==1 and eventDepth==1 then
+                    if current and current.req and current.label and current.label~="" then
+                        current.id=eventName..":"..(#entries+1)
+                        entries[#entries+1]=current
+                    end
+                    current=nil
+                end
+                choiceDepth=math.max(0,choiceDepth-1)
+            elseif not selfClosing then
+                if eventDepth==1 and choiceDepth==0 then
+                    local attr=attributes(raw)
+                    if attr.req then
+                        current={req=attr.req,min=tonumber(attr.lvl) or 1,
+                            max=tonumber(attr.max_lvl) or math.huge}
+                    end
+                end
+                choiceDepth=choiceDepth+1
+            end
+        elseif tag=="text" and closing=="" then
+            local field=current and choiceDepth==1 and
+                (eventDepth==1 and "label" or (eventDepth==2 and "lore"))
+            if field then
+                local attr=attributes(raw)
+                if selfClosing then
+                    current[field]=resolveText("",attr,field=="lore")
+                else
+                    local textStart,textEnd=source:find("</text%s*>",pos)
+                    if not textStart then return nil,"unterminated report text: "..eventName end
+                    current[field]=resolveText(source:sub(pos,textStart-1),attr,field=="lore")
+                    pos=textEnd+1
+                end
+            end
+        end
+    end
+    return nil,"unterminated report event: "..eventName
+end
+
+local function loadCatalog()
+    if catalog then return end
+    catalog={}
+    -- The binding returns a Lua string (the wrapper frees the native buffer).
+    -- Read once on first use, after FTL has loaded its resource index.
+    local ok,source=pcall(function() return Hyperspace.Resources:LoadFile(SOURCE) end)
+    if not ok or type(source)~="string" or source=="" then
+        diagnostic("Mission Report: could not read "..SOURCE)
+        for i=1,#categories do catalog[i]={error=true,entries={}} end
+        return
+    end
+    source=source:gsub("<!%-%-.-%-%->","")
+    local total=0
+    for i,category in ipairs(categories) do
+        local entries,err=parseCategory(source,category.event)
+        catalog[i]={entries=entries or {},error=entries==nil}
+        if err then diagnostic("Mission Report: "..err)
+        else
+            total=total+#entries
+            local occurrences,groupsByReq={},{}
+            for _,entry in ipairs(entries) do
+                occurrences[entry.req]=(occurrences[entry.req] or 0)+1
+                local suffix=i==1 and "" or "_"..occurrences[entry.req]
+                entry.readKey="oui_report_read_"..category.event.."_"..entry.req..suffix
+                if i==1 then
+                    -- Strip the original warning and numeric bracket only
+                    -- from reputation titles. Keep the canonical warning
+                    -- for each actual notoriety range.
+                    local name,warning=entry.label:match("^(.-)%s+%-%s+(GUARDS WILL ATTACK ON SIGHT)$")
+                    if name then entry.label=name; entry.warning=warning end
+                    entry.label=trim((entry.label:gsub("%s*%[[%d%+%-]+%]%s*$","")))
+                    local group=groupsByReq[entry.req]
+                    if not group then
+                        group={req=entry.req,entries={},readKey=entry.readKey,
+                            historyKey="oui_report_history_"..category.event.."_"..entry.req}
+                        group.neutral={req=entry.req,label=entry.label,
+                            id=category.event..":neutral:"..entry.req,readKey=entry.readKey,
+                            min=0,max=0}
+                        groupsByReq[entry.req]=group
+                        reputationGroups[#reputationGroups+1]=group
+                    end
+                    group.entries[#group.entries+1]=entry
+                    -- A custom catalog's explicit neutral choice takes
+                    -- precedence over the synthetic neutral title.
+                    if entry.min<=0 and entry.max>=0 then group.neutral=entry end
+                end
+            end
+        end
+    end
+    diagnostic("Mission Report: loaded "..total.." event choices")
+end
+
+-- Read signed MV variables once per render across all categories. Only
+-- write namespaced report metadata, never the actual reputation flags.
+local function reportValue(req,values)
+    if values[req]==nil then
+        values[req]=tonumber(Hyperspace.playerVariables[req]) or 0
+    end
+    return values[req]
+end
+local function reputationRows(values)
+    local rows={}
+    for _,group in ipairs(reputationGroups) do
+        local v=reportValue(group.req,values)
+        local seen=tonumber(Hyperspace.playerVariables[group.readKey]) or 0
+        local history=tonumber(Hyperspace.playerVariables[group.historyKey]) or 0
+        local chosen
+        if v==0 then
+            -- Initial neutral factions never fill the list. history=1
+            -- means previously recorded; history=2 means its neutral
+            -- return was read. Nonzero read values also migrate from
+            -- 0.7.1 without losing the previously known faction.
+            if history~=0 or seen~=0 then
+                chosen=group.neutral
+                rows[#rows+1]={entry=chosen,value=v,stamp=v,
+                    neutralHistoryKey=group.historyKey,unread=history~=2 or seen~=0}
+            end
+        else
+            for _,entry in ipairs(group.entries) do
+                if v>=entry.min and v<=entry.max then chosen=entry; break end
+            end
+            -- Preserve MV's extreme range when a custom event or console
+            -- pushes a variable beyond its conventional +/-999 bounds.
+            if not chosen then
+                for _,entry in ipairs(group.entries) do
+                    if (v>999 and entry.max>=999 and entry.min>0)
+                        or (v< -999 and entry.min<= -999 and entry.max<0) then
+                        chosen=entry; break
+                    end
+                end
+            end
+            if chosen then
+                if history~=1 then Hyperspace.playerVariables[group.historyKey]=1 end
+                rows[#rows+1]={entry=chosen,value=v,stamp=v,unread=seen~=v}
+            end
+        end
+    end
+    return rows
+end
+local function visibleEntries(index,values)
+    loadCatalog()
+    values=values or {}
+    if index==1 then return reputationRows(values) end
+    local rows={}
+    for _,entry in ipairs(catalog[index].entries) do
+        local v=reportValue(entry.req,values)
+        if v>=entry.min and v<=entry.max then
+            local seen=tonumber(Hyperspace.playerVariables[entry.readKey]) or 0
+            rows[#rows+1]={entry=entry,value=v,stamp=1,unread=seen~=1}
+        end
+    end
+    return rows
+end
+function REPORT.refresh()
+    snapshot,unreadCategories={},{}
+    anyUnread=false
+    local values={}
+    for i=1,#categories do
+        local rows=visibleEntries(i,values)
+        snapshot[i]=rows
+        for _,row in ipairs(rows) do
+            if row.unread then
+                unreadCategories[i]=true
+                anyUnread=true
+                break
+            end
+        end
+    end
+end
+local function markRead(row)
+    if row.unread then
+        Hyperspace.playerVariables[row.entry.readKey]=row.stamp
+        if row.neutralHistoryKey then
+            Hyperspace.playerVariables[row.neutralHistoryKey]=2
+        end
+        row.unread=false
+    end
+end
+local function badge(x,y,onLight)
+    -- Native bold font rather than a separate PNG. Dark red on the
+    -- native light tab, bright amber on the dark record cards.
+    center(FONT_TITLE,x,y,"!",onLight and color(0.72,0.20,0.12) or color(1,0.76,0.26))
+end
+function REPORT.drawTabBadge(shift,logical)
+    -- Called after native TabbedWindow rendering, on ALL six tabs. These
+    -- logical coordinates are beside the sixth tab's star; apply the
+    -- same platform/locale transform as the rest of the overlay.
+    if anyUnread then badge(811+(shift or 0)+(logical and 0 or LOCALE_LAYOUT.x),91+(logical and 0 or LOCALE_LAYOUT.y),true) end
+end
+local function pageCount(n,size)
+    return math.max(1,math.ceil(n/size))
+end
+local function movePage(current,n,direction)
+    if n<=1 then return current,false end
+    return (current+direction)%n,true
+end
+local function findRow(rows,id)
+    if id then
+        for _,row in ipairs(rows) do if row.entry.id==id then return row end end
+    end
+end
+
+-- Width-aware wrapping for long labels/lore, preserving paragraph breaks
+-- and splitting exceptionally long words only on UTF-8 boundaries.
+local function wrap(value,font,width)
+    local lines={}
+    for paragraph in (value.."\n"):gmatch("(.-)\n") do
+        local line=""
+        for word in paragraph:gmatch("%S+") do
+            local nextLine=line=="" and word or line.." "..word
+            if line~="" and textWidth(font,nextLine)>width then
+                lines[#lines+1]=line; line=""
+            end
+            if textWidth(font,word)>width then
+                local start=1
+                while start<=#word do
+                    local stop=start
+                    local piece=""
+                    while stop<=#word do
+                        local after=stop+1
+                        while after<=#word and word:byte(after)>=128 and word:byte(after)<192 do
+                            after=after+1
+                        end
+                        local candidate=word:sub(start,after-1)
+                        if piece~="" and textWidth(font,candidate)>width then break end
+                        piece=candidate; stop=after
+                    end
+                    if stop<=#word then lines[#lines+1]=piece else line=piece end
+                    start=stop
+                end
+            else
+                line=line=="" and word or line.." "..word
+            end
+        end
+        if line~="" then lines[#lines+1]=line
+        elseif paragraph=="" then lines[#lines+1]="" end
+    end
+    return lines
+end
+-- Native crew icons and hulls are rendered from installed resources.
+-- Missing assets never remove or block the report card.
+local function spriteFailed(id)
+    if not spriteFailures[id] then
+        spriteFailures[id]=true
+        diagnostic("Mission Report: sprite unavailable: "..id.." (text fallback)")
+    end
+end
+-- FTL AE stores enemy hulls separately from player hulls. The old
+-- ship/ only lookup could return a non-nil dummy texture on a miss,
+-- so a successful GL call alone did not prove that an image existed.
+local function reportImageExists(path)
+    local ok,value=pcall(function() return Hyperspace.Resources:ImageExists(path) end)
+    return ok and value==true
+end
+local function reportHullTexture(path)
+    local tex=loadTexture(path)
+    if not tex then return nil end
+    local ok,w,h=pcall(function() return tex.width,tex.height end)
+    -- All mapped full-size MV hulls are larger than 64x64. Do not
+    -- accept the tiny missing-texture placeholder as a real ship.
+    if not ok or type(w)~="number" or type(h)~="number" or w<64 or h<64 then return nil end
+    local idOk,id=pcall(function() return tex.id end)
+    if idOk and type(id)=="number" and id<=0 then
+        local logicalOk,logical=pcall(function() return tex.isLogical end)
+        -- Logical atlas textures can have a different native handle.
+        if not (logicalOk and logical) then return nil end
+    end
+    return {texture=tex,path=path,width=w,height=h}
+end
+local function resolveReportHull(stem)
+    local cached=reportShipCache[stem]
+    if cached~=nil then return cached or nil end
+    local verified,unverified={},{}
+    for _,folder in ipairs({"ships_glow/","ships_noglow/","ship/"}) do
+        local path=folder..stem.."_base.png"
+        -- ImageExists implementations may expect the resource-relative
+        -- name or the full img/ path. GetImageId normally takes the
+        -- resource-relative name (like the existing UI sprites).
+        local found=reportImageExists(path) or reportImageExists("img/"..path)
+        local list=found and verified or unverified
+        list[#list+1]=path
+    end
+    local function tryPaths(paths)
+        for _,path in ipairs(paths) do
+            local hull=reportHullTexture(path)
+                or reportHullTexture("img/"..path)
+            if hull then return hull end
+        end
+    end
+    -- Some ports do not index atlased images through ImageExists.
+    -- Only after trying all confirmed files, try validated textures
+    -- from the remaining paths as a compatibility fallback.
+    local hull=tryPaths(verified) or tryPaths(unverified)
+    reportShipCache[stem]=hull or false
+    if hull then
+        diagnostic("Mission Report: hull "..stem.." -> "..hull.path..
+            " ("..hull.width.."x"..hull.height..")")
+    end
+    return hull
+end
+local function shipSprite(entry,a)
+    local stem=shipImages[entry.req]
+    if not stem or spriteFailures[stem] then return false end
+    local hull=resolveReportHull(stem)
+    if not hull then spriteFailed(stem); return false end
+    -- Turn the original enemy-facing hull clockwise so its bow points
+    -- right, like the player's vessel. Fit the rotated rectangle, but
+    -- never enlarge it beyond the previous unrotated scale.
+    local scale=math.min(a.w/hull.height,a.h/hull.width,
+        a.w/hull.width,a.h/hull.height)
+    local w,h=hull.width*scale,hull.height*scale
+    local cx,cy=a.x+a.w/2,a.y+a.h/2
+    local gl=Graphics.CSurface
+    local white=color(1,1,1)
+    local function renderRotated(draw)
+        gl.GL_PushMatrix()
+        local ok,drawn=pcall(function()
+            gl.GL_SetColor(white)
+            gl.GL_Translate(cx,cy)
+            gl.GL_Rotate(90,0,0,1)
+            gl.GL_Translate(-w/2,-h/2)
+            return draw()~=false
+        end)
+        gl.GL_PopMatrix()
+        gl.GL_SetColor(white)
+        return ok and drawn
+    end
+    -- The primitive is still cached at the correct native aspect ratio.
+    -- Apply the same pivot/rotation to the raw texture fallback.
+    local primitive=nativeIcon(hull.path,w,h)
+    if primitive and renderRotated(function() return gl.GL_RenderPrimitive(primitive) end) then
+        return true
+    end
+    if renderRotated(function()
+        return gl.GL_BlitImage(hull.texture,0,0,w,h,0,white,false)
+    end) then return true end
+    spriteFailed(stem)
+    return false
+end
+local function crewSprite(entry,a)
+    local id=crewBlueprints[entry.req]
+    if not id or spriteFailures[id] then return false end
+    local bp=reportCrewCache[id]
+    if bp==nil then
+        local ok,value=pcall(function() return Hyperspace.Blueprints:GetCrewBlueprint(id) end)
+        bp=ok and value or false
+        reportCrewCache[id]=bp
+    end
+    if not bp then spriteFailed(id); return false end
+    local gl=Graphics.CSurface
+    gl.GL_PushMatrix()
+    local ok=pcall(function()
+        gl.GL_Translate(a.x+a.w/2,a.y+a.h/2-1)
+        gl.GL_Scale(1.65,1.65,1)
+        gl.GL_SetColor(color(1,1,1))
+        bp:RenderIcon(1.0)
+    end)
+    gl.GL_PopMatrix()
+    gl.GL_SetColor(color(1,1,1))
+    if not ok then spriteFailed(id); return false end
+    return true
+end
+-- ASCII MV labels plus common accented Latin letters used by translated
+-- catalogs; Lua's string.upper alone handles only ASCII in the C locale.
+local accents={["á"]="Á",["é"]="É",["í"]="Í",["ó"]="Ó",["ú"]="Ú",["ü"]="Ü",
+    ["ñ"]="Ñ",["à"]="À",["è"]="È",["ì"]="Ì",["ò"]="Ò",["ù"]="Ù",
+    ["ä"]="Ä",["ë"]="Ë",["ï"]="Ï",["ö"]="Ö",["â"]="Â",["ê"]="Ê",
+    ["î"]="Î",["ô"]="Ô",["û"]="Û",["ç"]="Ç",["ã"]="Ã",["õ"]="Õ",["ß"]="SS"}
+local function upper(value)
+    for lowerLetter,upperLetter in pairs(accents) do value=value:gsub(lowerLetter,upperLetter) end
+    return value:upper()
+end
+-- Use the supplied 32x32 icons at native size. Only the visual band
+-- changes; the exact signed reputation and original warning stay in
+-- Details. Very good includes all values <= -4, very bad all >= 3.
+local reversedReputationBand={vgood="vbad",good="bad",neutral="neutral",bad="good",vbad="vgood"}
+local reputationFallback={vgood="++",good="+",neutral="N",bad="-",vbad="--"}
+local function reputationBand(row)
+    local v=row.value
+    local band
+    if v<=-4 then band="vgood"
+    elseif v<0 then band="good"
+    elseif v==0 then band="neutral"
+    elseif v<3 then band="bad"
+    else band="vbad" end
+    return positiveReputation[row.entry.req] and reversedReputationBand[band] or band
+end
+local function drawReputationIcon(row,a,p)
+    local band=reputationBand(row)
+    if not drawSkin("icons/rep_"..band,a) then
+        -- Keep the band legible if a custom skin omits its PNG.
+        center(FONT_BOLD_COMPACT,a.x+a.w/2,a.y+8,reputationFallback[band],p.white)
+    end
+end
+local function cardText(row,a,p)
+    local e=row.entry
+    local kind=layouts[selected].kind
+    local tx,ty,tw,th=a.x+10,a.y+4,a.w-30,a.h-8
+    local maxLines=3
+    local centered=false
+    if kind=="ship" then
+        -- Large hull above its caption; reserve the upper-right badge.
+        if shipSprite(e,{x=a.x+13,y=a.y+6,w=a.w-36,h=83}) then
+            tx,ty,tw,th=a.x+10,a.y+91,a.w-20,a.h-96
+            centered=true
+        end
+    elseif kind=="crew" then
+        if crewSprite(e,{x=a.x+10,y=a.y+8,w=70,h=a.h-16}) then
+            tx,ty,tw,th=a.x+86,a.y+6,a.w-104,a.h-12
+        end
+        maxLines=4
+    elseif kind=="reputation" then
+        -- Reserve the right-hand icon column and the upper-right unread
+        -- marker independently. Warnings retain their full-width line.
+        tw=a.w-65
+        maxLines=2
+        if e.warning then ty=a.y+2; th=a.h-24 end
+        drawReputationIcon(row,{x=a.x+a.w-50,
+            y=a.y+(e.warning and 2 or math.floor((a.h-32)/2)),w=32,h=32},p)
+    end
+    local cached=e.cardLayout
+    if not cached or cached.language~=LOCALE_LAYOUT.language or cached.width~=tw or cached.maxLines~=maxLines then
+        local font=FONT_BOLD_COMPACT
+        local lines=wrap(upper(e.label),font,tw)
+        local last=math.min(#lines,maxLines)
+        if #lines>last then lines[last]="..." end
+        cached={language=LOCALE_LAYOUT.language,font=font,lines=lines,last=last,width=tw,maxLines=maxLines}
+        e.cardLayout=cached
+    end
+    local step=16
+    local y=ty+math.max(0,math.floor((th-cached.last*step)/2))
+    for i=1,cached.last do
+        if centered then center(cached.font,tx+tw/2,y+(i-1)*step,cached.lines[i],p.white)
+        else left(cached.font,tx,y+(i-1)*step,cached.lines[i],p.white) end
+    end
+    if e.warning then
+        -- Actual MV text, not a new threshold rule.
+        left(FONT_BOLD_COMPACT,a.x+10,a.y+a.h-19,e.warning,color(0.96,0.48,0.38))
+    end
+    if row.unread then badge(a.x+a.w-12,a.y+4,false) end
+end
+local function bodyFor(row)
+    local entry=row.entry
+    local text=entry.lore
+    if selected==1 then
+        return "Recorded reputation: "..tostring(row.value)..(entry.warning and "\n\n"..entry.warning or "")
+    elseif text and text~="" then
+        return text
+    elseif selected==2 then
+        return "Defeated or pacified during this run."
+    elseif selected==3 then
+        return "Renegade encountered and defeated during this run."
+    elseif selected==4 then
+        return "Recruited during this run."
+    end
+    return "Special transport raided during this run."
+end
+local function renderDetail(row,mouse,p)
+    local e=row.entry
+    local text=bodyFor(row)
+    local cached=e.detailLayout
+    if not cached or cached.language~=LOCALE_LAYOUT.language or cached.text~=text then
+        local titleWidth=DETAIL_AREA.w-28-(selected==1 and 40 or 0)
+        local title=wrap(upper(e.label),FONT_BOLD_COMPACT,titleWidth)
+        local body=wrap(text,FONT_BODY,DETAIL_AREA.w-28)
+        -- Extra-long translated titles remain fully accessible in the body.
+        if #title>2 then
+            body=wrap(e.label.."\n\n"..text,FONT_BODY,DETAIL_AREA.w-28)
+            title={upper(categories[selected].title)}
+        end
+        cached={language=LOCALE_LAYOUT.language,text=text,title=title,body=body}
+        e.detailLayout=cached
+    end
+    local title,body=cached.title,cached.body
+    local n=pageCount(#body,DETAIL_LINES)
+    detailPage=math.max(0,math.min(detailPage,n-1))
+    local first=detailPage*DETAIL_LINES+1
+    local last=math.min(#body,first+DETAIL_LINES-1)
+    local height=n>1 and DETAIL_AREA.h or math.max(104,70+(last-first+1)*17)
+    local a={x=DETAIL_AREA.x,y=DETAIL_AREA.y,w=DETAIL_AREA.w,h=height}
+    skinPanel(a,p)
+    if selected==1 then
+        drawReputationIcon(row,{x=a.x+a.w-47,y=a.y+10,w=32,h=32},p)
+    end
+    for i,line in ipairs(title) do
+        left(FONT_BOLD_COMPACT,a.x+14,a.y+17+(i-1)*17,line,p.white)
+    end
+    for i=first,last do
+        local value=body[i]
+        if value~="" then
+            local tint=(e.warning and value==e.warning) and color(0.96,0.48,0.38) or p.white
+            left(FONT_BODY,a.x+14,a.y+59+(i-first)*17,value,tint)
+        end
+    end
+    local hover=nil
+    if n>1 then
+        drawArrow(DETAIL_PREV,-1,true,mouse,p)
+        drawArrow(DETAIL_NEXT,1,true,mouse,p)
+        center(FONT_BODY,a.x+a.w/2,526,tostring(detailPage+1).." / "..n,p.muted)
+        if inside(mouse.x,mouse.y,DETAIL_PREV) then hover="report:detail-prev"
+        elseif inside(mouse.x,mouse.y,DETAIL_NEXT) then hover="report:detail-next" end
+    end
+    return n,a,hover
+end
+
+function REPORT.reset()
+    selected,page,focus,detailPage=1,0,nil,0
+    frameState=nil
+    snapshot,unreadCategories=nil,nil
+    anyUnread=false
+end
+function REPORT.clearFrame()
+    frameState=nil
+end
+function REPORT.draw(ship,mouse)
+    local p=palette()
+    if not snapshot then REPORT.refresh() end
+    local rows=snapshot[selected]
+    local pageSize=layouts[selected].size
+    local n=pageCount(#rows,pageSize)
+    page=math.max(0,math.min(page,n-1))
+    center(FONT_TITLE,626,135,"MISSION REPORT",color(0.10,0.17,0.23))
+    local hoverKey=nil
+    for i,cat in ipairs(categories) do
+        local a=tabArea(i)
+        local over=inside(mouse.x,mouse.y,a)
+        local active=i==selected
+        skinButton(a,true,over,(active or over) and p.white or p.edge,
+            (active or over) and p.hover or p.panel,active)
+        local hasNew=unreadCategories[i]
+        local title=upper(cat.title)
+        -- The longest category fits the original tab with compact bold
+        -- text. Put its marker at the right without covering the title.
+        center(FONT_BOLD_COMPACT,a.x+a.w/2-(hasNew and 6 or 0),a.y+8,title,p.white)
+        if hasNew then badge(a.x+a.w-9,a.y+7,false) end
+        if over then hoverKey="report:category:"..i end
+    end
+    local displayed={}
+    local first=page*pageSize+1
+    local last=math.min(#rows,first+pageSize-1)
+    local hovered
+    for i=first,last do
+        local row=rows[i]
+        displayed[#displayed+1]=row
+        local a=rowArea(#displayed)
+        if inside(mouse.x,mouse.y,a) then hovered=row end
+    end
+    -- Hovering a visible record previews it and acknowledges its new badge.
+    -- Run this even if focus is unchanged (for example, a reputation update).
+    -- The click handler still acknowledges records for touch controls.
+    if hovered then
+        if focus~=hovered.entry.id then focus=hovered.entry.id; detailPage=0 end
+        markRead(hovered)
+    end
+    local focused=findRow(displayed,focus)
+    if not focused then focus=nil; detailPage=0 end
+    for i,row in ipairs(displayed) do
+        local a=rowArea(i)
+        local over=hovered==row
+        local active=focus==row.entry.id
+        skinButton(a,true,over,(active or over) and p.white or p.edge,
+            (active or over) and p.hover or p.panel,active)
+        cardText(row,a,p)
+        if over then hoverKey="report:record:"..row.entry.id end
+    end
+    if #rows==0 and catalog[selected].error then
+        center(FONT_BODY,626,270,"Report data unavailable.",p.white)
+        center(FONT_BODY,626,294,"Use the original Onboard Menu report.",p.muted)
+    end
+    drawArrow(LIST_PREV,-1,n>1,mouse,p)
+    drawArrow(LIST_NEXT,1,n>1,mouse,p)
+    if n>1 then
+        center(FONT_BODY,626,526,tostring(page+1).." / "..n,p.muted)
+        if inside(mouse.x,mouse.y,LIST_PREV) then hoverKey="report:prev"
+        elseif inside(mouse.x,mouse.y,LIST_NEXT) then hoverKey="report:next" end
+    end
+    local detailPages,detailArea=1,nil
+    if focused then
+        local detailHover
+        detailPages,detailArea,detailHover=renderDetail(focused,mouse,p)
+        if detailHover then hoverKey=detailHover end
+    end
+    hoverSound(hoverKey)
+    frameState={category=selected,page=page,pages=n,rows=displayed,
+        detailPages=detailPages,detailArea=detailArea,focus=focus}
+end
+function REPORT.click(ship,x,y,isRefund)
+    -- A read-only tab never forwards report controls to purchase handlers.
+    -- Preserve native Accept, ship tabs and clicks outside the report.
+    local function consumed() return Defines.Chain.PREEMPT end
+    local function selectSound() playNativeSound(SOUND_SELECT) end
+    local f=frameState
+    for i=1,#categories do
+        if inside(x,y,tabArea(i)) then
+            if not isRefund and i~=selected then
+                selected,page,focus,detailPage=i,0,nil,0
+                frameState=nil
+                selectSound()
+            end
+            return consumed()
+        end
+    end
+    if inside(x,y,LIST_PREV) or inside(x,y,LIST_NEXT) then
+        if not isRefund and f and f.category==selected and f.page==page then
+            local new,changed=movePage(page,f.pages,inside(x,y,LIST_PREV) and -1 or 1)
+            if changed then page,focus,detailPage=new,nil,0; frameState=nil; selectSound() end
+        end
+        return consumed()
+    end
+    if f and f.detailArea and inside(x,y,f.detailArea) then
+        if not isRefund and f.focus==focus and f.detailPages>1 then
+            local direction=inside(x,y,DETAIL_PREV) and -1 or (inside(x,y,DETAIL_NEXT) and 1)
+            if direction then detailPage=movePage(detailPage,f.detailPages,direction); selectSound() end
+        end
+        return consumed()
+    end
+    local pageSize=layouts[selected].size
+    for i=1,pageSize do
+        if inside(x,y,rowArea(i)) then
+            if not isRefund and f and f.category==selected and f.page==page and f.rows[i] then
+                local wanted=f.rows[i].entry.id
+                local rows=visibleEntries(selected)
+                local row=rows[page*pageSize+i]
+                if row and row.entry.id==wanted and row.value==f.rows[i].value then
+                    if focus~=wanted then focus,detailPage=wanted,0 end
+                    markRead(row)
+                    -- Recalculate all tab badges on the next frame.
+                    snapshot=nil
+                    selectSound()
+                end
+            end
+            return consumed()
+        end
+    end
+    return Defines.Chain.CONTINUE
+end
+end
+
+-- MORPH TRANSFORMATIONS (MV 5.5.1)
+-- Integrated into the original Crew Manifest. No native dismiss/rename UI
+-- is replaced. Morphs, Technopaths and Malforms share a transformation system.
+-- Each definition references existing racial blueprints and MV equipment lists.
+-- For an addon: add the form, base, requirements and fuel cost below.
+-- A native ActivatedPower transforms the exact selected CrewMember. No art
+-- is copied and no per-form XML event or random crew selector is required.
+-- One bottom dock for both contextual menus. Native ACCEPT and its
+-- backing art end by y=612; the logical viewport ends at y=720.
+-- Follow the native window horizontally in all locale/platform profiles.
+local INTERACTION_DOCK={x=326,y=614,w=601,h=100,compact=278}
+function INTERACTION_DOCK.preRender(draw,ship)
+    -- TABBED_WINDOW pre is relative to the engine's native origin,
+    -- unlike its absolute post-render. Normalize the known desktop
+    -- origin correction used by the Ancient Activator.
+    local dx,dy=0,0
+    if LOCALE_LAYOUT.profile=="desktop" then dx,dy=-1,-4 end
+    local gl=Graphics.CSurface
+    gl.GL_PushMatrix()
+    gl.GL_Translate(-326-dx,-82-dy,0)
+    local ok,err=pcall(draw,ship,LOCALE_LAYOUT.mouse())
+    gl.GL_PopMatrix()
+    gl.GL_SetColor(color(1,1,1))
+    if not ok then diagnostic("Interaction dock render failed: "..tostring(err)) end
+end
+local MORPH={}
+do
+local forms={
+    {base="blob",race="blobhuman",name="Human",resetFuel=0,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_HUMAN"}},
+    {base="blob",race="blobzoltan",name="Organic Zoltan",resetFuel=1,fuel=0,req={"zoltan_osmian"}},
+    {base="blob",race="blobrock",name="Rockman",resetFuel=0,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_ROCK"}},
+    {base="blob",race="blobcrystal",name="Crystal",resetFuel=1,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_CRYSTAL"}},
+    {base="blob",race="blobmantis",name="Mantis",resetFuel=0,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_MORPH_MANTIS"}},
+    {base="blob",race="blobfreemantis",name="Free Mantis",resetFuel=0,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_FREEMAN"}},
+    {base="blob",race="blobslug",name="Slug",resetFuel=0,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_SLUG"}},
+    {base="blob",race="bloborchid",name="Orchid",resetFuel=0,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_MORPH_ORCHID"}},
+    {base="blob",race="blobvampweed",name="Vampweed",resetFuel=0,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_MORPH_VAMPWEED"}},
+    {base="blob",race="blobswarm",name="Swarm",resetFuel=3,fuel=0,req={"ORCHID_KIDS"}},
+    {base="blob",race="blobshell",name="Shell",resetFuel=1,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_SHELL"}},
+    {base="blob",race="blobleech",name="Leech",resetFuel=1,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_LEECH"}},
+    {base="blob",race="blobhatch",name="G.A.S. hatchling",resetFuel=0,fuel=0,req={"spider_hatch"}},
+    {base="blob",race="blobspider",name="G.A.S. adult",resetFuel=0,fuel=0,req={"spider"}},
+    {base="blob",race="blobweaver",name="G.A.S. weaver",resetFuel=0,fuel=0,req={"spider_weaver"}},
+    {base="blob",race="bloblizard",name="Lizard",resetFuel=1,fuel=0,req={"LIST_CREW_LIZARD"}},
+    {base="blob",race="blobpony",name="Equinoid",resetFuel=0,fuel=0,req={"LIST_CREW_PONY"}},
+    {base="blob",race="blobsalt",name="Saltman",resetFuel=2,fuel=0,req={"LIST_CREW_MORPH_SALT"}},
+    {base="techno",race="technoengi",name="Engi",resetFuel=0,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_ENGI"}},
+    {base="techno",race="technolanius",name="Lanius",resetFuel=1,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_LANIUS"}},
+    {base="techno",race="technoancient",name="Obelisk",resetFuel=2,fuel=0,req={"LIST_CREW_ANCIENT"}},
+    {base="techno",race="technoavatar",name="Cognitive",resetFuel=0,fuel=0,req={"LIST_CREW_COGNITIVE_ALL"}},
+    {base="techno",race="technoa55",name="A5540L3",resetFuel=3,fuel=0,req={"LIST_A55"}},
+    {base="techno",race="technogana",name="Gana",resetFuel=2,fuel=0,req={"LIST_GANA"}},
+    {base="techno",race="technobattle",name="Battle Drone",resetFuel=0,fuel=0,req={"LIST_CREW_MORPH_BATTLE1"}},
+    {base="techno",race="technobattle2",name="Battle Drone II",resetFuel=0,fuel=0,req={"LIST_CREW_MORPH_BATTLE2"}},
+    {base="techno",race="technoboarderion",name="Ion Intruder",resetFuel=0,fuel=0,req={"BOARDER_ION"}},
+    {base="techno",race="technorepair",name="Repair Drone",resetFuel=0,fuel=0,req={"LIST_CREW_MORPH_REPAIR"}},
+    {base="techno",race="technodoctor",name="Doctor Drone",resetFuel=0,fuel=0,req={"LIST_DOCTOR_DRONES"}},
+    {base="techno",race="technomanning",name="Manager Drone",resetFuel=0,fuel=0,req={"MANNING"}},
+    {base="techno",race="technorecon",name="Recon Drone",resetFuel=0,fuel=0,req={"LIST_CREW_MORPH_RECON"}},
+    {base="techno",race="technoconstructor",name="Constructor Drone",resetFuel=1,fuel=0,req={"CONSTRUCTOR"}},
+    {base="techno",race="technoproducer",name="Producer Drone",resetFuel=1,fuel=0,req={"PRODUCER"}},
+    {base="techno",race="technograzier",name="Grazier Drone",resetFuel=1,fuel=0,req={"LIST_CREW_MORPH_GRAZIER"}},
+    {base="techno",race="technoatom",name="Atomizer",resetFuel=0,fuel=0,req={"LIST_CREW_MORPH_ATOM"}},
+    {base="techno",race="technodirector",name="Director",resetFuel=0,fuel=0,req={"DIRECTOR"}},
+    {base="techno",race="technomender",name="Mender",resetFuel=0,fuel=0,req={"LIST_CREW_MORPH_MENDER"}},
+    {base="techno",race="technoroomba",name="Roomba",resetFuel=3,fuel=0,req={"LIST_CREW_MORPH_ROOMBA"}},
+    {base="gold",race="goldsoldier",name="Soldier",resetFuel=4,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_HUMAN"}},
+    {base="gold",race="golddefend",name="Defender",resetFuel=4,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_ENGI"}},
+    {base="gold",race="goldcrusader",name="Crusader",resetFuel=4,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_ROCK"}},
+    {base="gold",race="goldsentinel",name="Sentinel",resetFuel=4,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_CRYSTAL"}},
+    {base="gold",race="goldsuzerain",name="Suzerain",resetFuel=4,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_MORPH_MANTIS"}},
+    {base="gold",race="goldwarlord",name="Warlord",resetFuel=4,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_FREEMAN"}},
+    {base="gold",race="goldsabo",name="Saboteur",resetFuel=4,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_SLUG"}},
+    {base="gold",race="goldwelder",name="Welder",resetFuel=4,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_LANIUS"}},
+    {base="gold",race="goldpraetor",name="Praetor",resetFuel=4,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_MORPH_ORCHID"}},
+    {base="gold",race="goldcultivator",name="Cultivator",resetFuel=4,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_MORPH_VAMPWEED"}},
+    {base="gold",race="goldtoxic",name="Radiant",resetFuel=4,fuel=0,req={"MORPH_DATABASE","MORPH_DATABASE_ADV","LIST_CREW_SHELL"}},
+    {base="gold",race="goldampere",name="Ampere",resetFuel=4,fuel=0,req={"MORPH_DATABASE_ADV","LIST_CREW_LEECH"}},
+    {base="gold",race="goldroyal",name="Obelisk Royal",resetFuel=6,fuel=0,req={"LIST_CREW_ANCIENT"}},
+    {base="gold",race="goldqueen",name="G.A.S. Queen",resetFuel=6,fuel=0,req={"LIST_CREW_SPIDER"}},
+}
+local familyNames={blob="Morph",techno="Technopath",gold="Malform"}
+local byRace,byFamily={},{}
+for _,f in ipairs(forms) do
+    byRace[f.race]=f
+    byFamily[f.base]=byFamily[f.base] or {}
+    table.insert(byFamily[f.base],f)
+end
+-- Keep the stock catalogue and addon registrations in the same indices.
+local familyTitleIds={blob="crew_morph_title",techno="crew_techno_title",gold="crew_gold_title"}
+local customFamilies={}
+local function prepareForms(base,spec)
+    local result,seen={},{}
+    for _,v in ipairs(EXT.sequence(spec,"forms",1,256)) do
+        EXT.check(type(v)=="table","form must be a table")
+        local race=EXT.id(v.race,"form.race")
+        EXT.check(race~=base and not familyNames[race] and not byRace[race] and not seen[race],
+            "duplicate Morph race: "..race)
+        seen[race]=true
+        result[#result+1]={base=base,race=race,name=EXT.text(v.name,"form.name"),
+            fuel=EXT.integer(v.fuel,0,999,"form.fuel"),
+            resetFuel=EXT.integer(v.resetFuel,0,999,"form.resetFuel"),
+            req=EXT.copyStrings(v.req,"form.req",0,64,true),custom=true}
+    end
+    return result
+end
+local function addForms(base,entries)
+    for _,v in ipairs(entries) do
+        byRace[v.race]=v
+        table.insert(byFamily[base],v)
+    end
+end
+EXT.api.registerMorphFamily=EXT.wrap(function(spec)
+    EXT.check(type(spec)=="table","Morph family must be a table")
+    local base=EXT.id(spec.base,"family.base")
+    EXT.check(not familyNames[base] and not byRace[base],"duplicate Morph family: "..base)
+    local name=EXT.text(spec.name,"family.name")
+    local titleId=spec.titleId and EXT.id(spec.titleId,"family.titleId")
+    local entries=prepareForms(base,spec.forms)
+    familyNames[base],familyTitleIds[base],byFamily[base],customFamilies[base]=name,titleId,{},true
+    addForms(base,entries)
+end)
+EXT.api.registerMorphForms=EXT.wrap(function(base,entries)
+    EXT.id(base,"family.base")
+    EXT.check(familyNames[base],"unknown Morph family: "..base)
+    addForms(base,prepareForms(base,entries))
+end)
+EXT.api.registerMorphForm=EXT.wrap(function(base,entry)
+    EXT.id(base,"family.base")
+    EXT.check(familyNames[base],"unknown Morph family: "..base)
+    addForms(base,prepareForms(base,{entry}))
+end)
+local AREA={x=0,y=0,w=INTERACTION_DOCK.w,h=INTERACTION_DOCK.h}
+local SELECTOR={x=0,y=0,w=INTERACTION_DOCK.compact,h=INTERACTION_DOCK.h}
+local ROWS=4
+local page,rosterPage,selected=0,0,nil
+local expanded=false
+local frameState=nil
+local records,order,pending={},{},{}
+local HOLD="oui_morph_hold_fuel"
+local function adjustHold(ship,delta)
+    if delta==0 then return end
+    local vars=Hyperspace.playerVariables
+    ship.fuel_count=ship.fuel_count-delta
+    vars[HOLD]=math.max(0,(vars[HOLD] or 0)+delta)
+end
+local function refund(ship,id)
+    local tx=records[id]
+    if not tx then return false end
+    adjustHold(ship,-tx.option.fuel)
+    records[id]=nil
+    for i,v in ipairs(order) do if v==id then table.remove(order,i); break end end
+    return true
+end
+local icons={}
+local function isCrewTab(tab)
+    -- Hyperspace supplies string IDs; accept aliases for ports.
+    return type(tab)=="string" and (tab:lower()=="crew" or tab:lower()=="crewmanifest" or tab:lower()=="crew_manifest")
+end
+MORPH.isCrewTab=isCrewTab
+local function getMember(c)
+    if not c or c.iShipId~=0 or c.currentShipId~=0 or c.bDead or c.bMindControlled or c:OutOfGame() or c:IsDrone() or not c:IsCrew() then return nil end
+    local race=c.type
+    -- Do not target a temporary statboost race.
+    if type(race)~="string" or (c.species and c.species~=race) then return nil end
+    local f=byRace[race]
+    local family=familyNames[race] and race or (f and f.base)
+    local id=c.extend.selfId
+    local name=c:GetName()
+    if type(id)~="number" or type(name)~="string" then return nil end
+    return {id=id,race=race,base=family,name=name,crew=c}
+end
+local function roster(ship)
+    local result={}
+    local ok=pcall(function()
+        local list=ship.vCrewList
+        for i=0,list:size()-1 do
+            local read,row=pcall(getMember,list[i])
+            if read and row then result[#result+1]=row end
+        end
+    end)
+    return ok and result or {}
+end
+local function find(rows,id)
+    for i,r in ipairs(rows) do if r.id==id then return r,i end end
+end
+local function options(row)
+    if not row then return {} end
+    local f=byRace[row.race]
+    if f then
+        return {{name="Return to "..familyNames[f.base],race=f.base,fuel=f.resetFuel,
+            req={},custom=f.custom or customFamilies[f.base]}}
+    end
+    local out={}
+    for _,v in ipairs(byFamily[row.base] or {}) do
+        out[#out+1]={name=v.name,race=v.race,fuel=v.fuel,req=v.req,custom=v.custom}
+    end
+    return out
+end
+local function qualifies(ship,o)
+    if o.custom then
+        -- Actual blueprints may be loaded after addon scripts. Never
+        -- dispatch a custom race if the engine cannot resolve its exact ID.
+        local ok,exact=pcall(function()
+            local bp=Hyperspace.Blueprints:GetCrewBlueprint(o.race)
+            return bp and bp.name==o.race
+        end)
+        if not ok or not exact then return false end
+    end
+    if #o.req==0 then return true end
+    for _,req in ipairs(o.req) do
+        local ok,valid=pcall(hasEquipment,ship,req)
+        if ok and valid then return true end
+    end
+    return false
+end
+local function availableOptions(ship,row)
+    local out={}
+    for _,o in ipairs(options(row)) do
+        if qualifies(ship,o) then out[#out+1]=o end
+    end
+    return out
+end
+local function allowed(ship,row,o,credit)
+    if not row or not o then return false,"CREW NO LONGER AVAILABLE" end
+    if Hyperspace.App.gui.dangerLocation or ship.bJumping then return false,"NOT SAFE" end
+    if not qualifies(ship,o) then return false,"REQUIRES MATCHING SAMPLE OR DATABASE" end
+    if ship.fuel_count+(credit or 0)<o.fuel then return false,"NOT ENOUGH FUEL" end
+    -- Duplicate races are allowed; dispatch verifies the exact member.
+    if not row.crew then return false,"CREW NO LONGER AVAILABLE" end
+    if not Hyperspace.ActivatedPowerDefinition or not Hyperspace.ActivatedPower then
+        return false,"NATIVE TRANSFORMATION UNAVAILABLE"
+    end
+    return true
+end
+local function sprite(race,x,y,scale)
+    if icons[race]==nil then
+        local ok,bp=pcall(function() return Hyperspace.Blueprints:GetCrewBlueprint(race) end)
+        icons[race]=ok and bp or false
+    end
+    local bp=icons[race]
+    if not bp then return end
+    local gl=Graphics.CSurface
+    gl.GL_PushMatrix()
+    local ok=pcall(function()
+        gl.GL_Translate(x,y)
+        gl.GL_Scale(scale,scale,1)
+        gl.GL_SetColor(color(1,1,1))
+        bp:RenderIcon(1.0)
+    end)
+    gl.GL_PopMatrix()
+    if not ok then icons[race]=false end
+end
+local function select(row,i)
+    if row and selected~=row.id then selected=row.id; page=0 end
+    if i then rosterPage=math.floor((i-1)/4) end
+end
+-- Native CustomCrewManifest layout, calibrated against the PC screenshots.
+-- Eight PORTRAITS per page (3 + 3 + 2); half-slot crew still have a full
+-- portrait. Native order is CrewMemberFactory, NOT ShipManager.vCrewList.
+-- All positions use the same logical translation as the existing tabs.
+local MANIFEST={x=334,y=121,w=584,h=420}
+local MANIFEST_PREV={x=842,y=133,w=35,h=29}
+local MANIFEST_NEXT={x=877,y=133,w=35,h=29}
+local nativePage,nativePages,nativeTotal=0,nil,nil
+local dismissGuard=nil
+local function nativeLayout(ship)
+    local ok,result,total,over=pcall(function()
+        local factory=Hyperspace.Global:GetCrewFactory()
+        local list=factory.crewMembers
+        local def=Hyperspace.CustomShipSelect.GetInstance():GetDefinition(ship.myBlueprint.blueprintName)
+        local capacity=def.crewLimit
+        if type(capacity)~="number" or capacity<0 then return end
+        local order,used={},0
+        for i=0,list:size()-1 do
+            local c=list[i]
+            if c.iShipId==0 and not c:IsDrone() then
+                -- Do not infer native order in exceptional states (e.g. cloning,
+                -- boarding, dismissal). The explicit selector is always usable.
+                if c.bDead or c:OutOfGame() or c.currentShipId~=0 or c.bMindControlled or not c:IsCrew() then return end
+                local ext=c.extend
+                local def=ext:GetDefinition()
+                local noSlot=ext.noSlot
+                if noSlot==nil then noSlot=def.noSlot end
+                if type(noSlot)~="boolean" then return end
+                -- NO_SLOT crew are omitted from the native Crew Manifest.
+                if not noSlot then
+                    local slots=ext:CalculateStat(Hyperspace.CrewStat.CREW_SLOTS)
+                    if type(slots)~="number" or slots<0 or slots~=slots then return end
+                    used=used+slots
+                    -- Preserve every portrait index, including non-Morphs.
+                    local row=getMember(c)
+                    if not row then return end
+                    order[#order+1]=row
+                end
+            end
+        end
+        -- HS GetEffectiveCrewLimit: count + floor(capacity - used), with
+        -- the native 0.001 tolerance when not over capacity. Overfull ships
+        -- may send excess crew to a separate dismissal box; don't guess.
+        if used>capacity+0.001 then return nil,nil,true end
+        return order,#order+capacity-math.floor(used+0.001)
+    end)
+    if ok and over then return nil,nil,true end
+    if not ok or not result or not total or total<0 or total>256 then return end
+    return result,total
+end
+local function crewOverCapacity(ship)
+    if not ship then return false end
+    local ok,over=pcall(function() return ship:IsCrewOverFull() end)
+    if ok and over==true then return true end
+    -- Existing native manifest fallback respects fractional and no-slot crew,
+    -- including a port whose native overfull query does not count queued crew.
+    local _,_,excess=nativeLayout(ship)
+    return excess==true
+end
+local function portraitArea(slot,slots)
+    local row=math.floor(slot/3)
+    local cols=math.min(3,slots-row*3)
+    if cols<=0 then return end
+    -- In HS the 1/2-card final rows are centered with offsets 170/86.
+    return {x=MANIFEST.x+68+(cols==1 and 170 or (cols==2 and 86 or 0))+(slot%3)*170,
+            y=MANIFEST.y+47+row*133,w=100,h=66}
+end
+-- CrewManifest's confirm window is not exposed to 1.23.2 Lua. Native
+-- CustomCrewManifest anchors it at card.x-53, card.y+86, width 300.
+-- Observe presses in the native dismiss rows, including the overflow box.
+-- On ports without manifest bindings, test the possible centered rows.
+local function dismissalCandidate(ship,x,y,excess)
+    local order,total=nativeLayout(ship)
+    local function candidate(slot,slots,row)
+        local a=portraitArea(slot,slots)
+        if a and inside(x,y,{x=a.x-5,y=a.y+61,w=a.w+10,h=31}) then
+            return {x=a.x-60,y=a.y+82,w=314,count=#roster(ship),id=row and row.id,excess=excess}
+        end
+    end
+    if order then
+        local pages=math.max(1,math.ceil(total/8))
+        for p=0,pages-1 do
+            if nativePage==nil or nativePage==p then
+                local slots=math.min(8,total-p*8)
+                for slot=0,slots-1 do
+                    local row=order[p*8+slot+1]
+                    if row then
+                        local c=candidate(slot,slots,row)
+                        if c then return c end
+                    end
+                end
+            end
+        end
+    else
+        for slots=1,8 do
+            for slot=0,slots-1 do
+                local c=candidate(slot,slots)
+                if c then return c end
+            end
+        end
+    end
+    -- Overflow box position depends on localized DropBox text height and
+    -- platform; do not assume it has the ordinary manifest row geometry.
+    local actualX=x+LOCALE_LAYOUT.x
+    local desktopBox=actualX>=136 and actualX<=256 and y>=270
+    local portBox=LOCALE_LAYOUT.profile=="mobile" and (x<MANIFEST.x-8 or x>MANIFEST.x+MANIFEST.w+8)
+    if excess and y>=180 and y<=565 and (desktopBox or portBox) then
+        return {x=x-210,y=y-6,w=420,count=#roster(ship),excess=true}
+    end
+end
+local function refreshDismissGuard(ship)
+    if not dismissGuard then return end
+    local rows=roster(ship)
+    if #rows<dismissGuard.count or (dismissGuard.id and not find(rows,dismissGuard.id))
+        or (dismissGuard.excess and not crewOverCapacity(ship)) then
+        dismissGuard=nil
+    end
+end
+local function tooltipIdentity(rows)
+    local ok,title,tip=pcall(function() return Hyperspace.Mouse.tooltipTitle,Hyperspace.Mouse.tooltip end)
+    if not ok then return end
+    local function firstLine(v)
+        if type(v)=="string" then return v:match("^([^\r\n]+)") end
+    end
+    title,tip=firstLine(title),firstLine(tip)
+    local match
+    for _,r in ipairs(rows) do
+        if r.name~="" and (r.name==title or r.name==tip) then
+            if match then return end
+            match=r
+        end
+    end
+    if match then return match.id,nil end
+    for k,label in pairs(familyNames) do
+        local ok,translated=pcall(function()
+            if familyTitleIds[k] then return Hyperspace.Text:GetText(familyTitleIds[k]) end
+        end)
+        if title==label or (ok and type(translated)=="string" and title==translated) then
+            return nil,k
+        end
+    end
+end
+local function nativeHover(ship,rows,mouse)
+    local order,total=nativeLayout(ship)
+    if order then
+        local pages=math.max(1,math.ceil(total/8))
+        -- Native OnInit resets to page zero when its effective size changes.
+        if nativeTotal~=total then nativePage=0 end
+        nativeTotal,nativePages=total,pages
+        if pages==1 then nativePage=0 end
+    else
+        nativePage,nativePages,nativeTotal=nil,nil,nil
+    end
+    if not inside(mouse.x,mouse.y,MANIFEST) then return end
+    local id,family=tooltipIdentity(rows)
+    if not order then
+        -- Older ports without these bindings retain the safe tooltip fallback.
+        if id then return find(rows,id) end
+        if family then
+            local match,index
+            for i,r in ipairs(rows) do
+                if r.base==family then
+                    if match then return end
+                    match,index=r,i
+                end
+            end
+            return match,index
+        end
+        return
+    end
+    local pages=nativePages
+    local candidates={}
+    for p=0,pages-1 do
+        local slots=math.min(8,total-p*8)
+        for slot=0,slots-1 do
+            local a=portraitArea(slot,slots)
+            if inside(mouse.x,mouse.y,a) then
+                candidates[#candidates+1]={page=p,row=order[p*8+slot+1]}
+            end
+        end
+    end
+    -- A unique native name can re-sync the page even after native scrolling.
+    -- Without a name we never guess between multiple possible pages.
+    if id then
+        local match
+        for _,c in ipairs(candidates) do
+            if c.row and c.row.id==id then
+                if match then return end
+                match=c
+            end
+        end
+        if match then nativePage=match.page; return find(rows,id) end
+        return
+    end
+    if family then
+        local match
+        for _,c in ipairs(candidates) do
+            if c.row and c.row.base==family then
+                if match then match=false; break end
+                match=c
+            end
+        end
+        if match then nativePage=match.page; return find(rows,match.row.id) end
+    end
+    local match
+    for _,c in ipairs(candidates) do
+        if nativePage~=nil and c.page==nativePage then match=c; break end
+    end
+    -- With an unknown native page, only resolve a hit if every page points
+    -- to the same member. Otherwise the explicit side selector is available.
+    if not match and nativePage==nil and #candidates==pages then
+        match=candidates[1]
+        for _,c in ipairs(candidates) do
+            if not match.row or not c.row or match.row.id~=c.row.id then match=nil; break end
+        end
+    end
+    if match and match.row then
+        if family and match.row.base~=family then return end
+        return find(rows,match.row.id)
+    end
+end
+local function changeNativePage(direction)
+    if nativePages and nativePages>1 and nativePage~=nil then
+        nativePage=(nativePage+direction)%nativePages
+    end
+end
+function MORPH.resetNative()
+    nativePage,nativePages,nativeTotal=0,nil,nil
+end
+function MORPH.scroll(direction)
+    if dismissGuard or crewOverCapacity(Hyperspace.ships.player) then return Defines.Chain.CONTINUE end
+    -- Observe native page navigation without consuming the scroll event.
+    if direction==-1 or direction==1 then changeNativePage(direction) end
+    return Defines.Chain.CONTINUE
+end
+local function crewArea(i)
+    return {x=22+(i-1)*59,y=26,w=56,h=65}
+end
+local function cardArea(i)
+    return {x=300+((i-1)%2)*139,y=25+math.floor((i-1)/2)*36,w=136,h=34}
+end
+local RPREV={x=3,y=44,w=18,h=29}
+local RNEXT={x=257,y=44,w=18,h=29}
+local PREV={x=279,y=44,w=20,h=29}
+local NEXT={x=578,y=44,w=20,h=29}
+local function fitName(font,text,width)
+    if textWidth(font,text)<=width then return text end
+    local trimmed=text
+    -- Remove complete UTF-8 characters, not individual bytes.
+    while #trimmed>0 and textWidth(font,trimmed.."...")>width do
+        local pos=utf8.offset(trimmed,-1)
+        trimmed=pos and trimmed:sub(1,pos-1) or ""
+    end
+    return trimmed.."..."
+end
+function MORPH.clearFrame()
+    frameState=nil
+    dismissGuard=nil
+    selected,page,expanded=nil,0,false
+end
+function MORPH.cancelDismissGuard()
+    dismissGuard=nil
+    frameState=nil
+end
+function MORPH.close(accept)
+    frameState=nil
+    dismissGuard=nil
+    selected,page,rosterPage,expanded=nil,0,0,false
+    -- Like Crew Lab: actual close commits all reservations in selection order.
+    -- Tab changes never call this function. A load/reset discards live
+    -- identities; recover() refunds the persisted hold in the loaded run.
+    if accept then
+        if #order>0 then diagnostic("Morph selections confirmed on menu close: "..#order) end
+        for _,id in ipairs(order) do pending[#pending+1]=records[id] end
+    else pending={} end
+    records,order={},{}
+end
+function MORPH.busy() return #pending>0 end
+function MORPH.recover(ship)
+    if not ship or #order>0 or #pending>0 then return end
+    local held=math.max(0,Hyperspace.playerVariables[HOLD] or 0)
+    if held>0 then
+        adjustHold(ship,-held)
+        diagnostic("Recovered unconfirmed Morph fuel")
+    end
+end
+local function panelPlacement(excess)
+    return {x=INTERACTION_DOCK.x,y=INTERACTION_DOCK.y-LOCALE_LAYOUT.y,scale=1,excess=excess}
+end
+local function panelMouse(mouse,placement)
+    return {x=AREA.x+(mouse.x-placement.x)/placement.scale,
+        y=AREA.y+(mouse.y-placement.y)/placement.scale}
+end
+local function drawMorph(ship,mouse,nativeMouse,placement)
+    frameState=nil
+    local rows=roster(ship)
+    local visible={}
+    for _,r in ipairs(rows) do if r.base then visible[#visible+1]=r end end
+    if #visible==0 then return end
+    local p=palette()
+    local selectedRow=find(visible,selected)
+    if not selectedRow then selected,page,expanded=nil,0,false end
+    -- Synchronize the native manifest page, but do not select or expand
+    -- on hover. Both native and side portraits require an explicit click.
+    if not placement.excess then nativeHover(ship,rows,nativeMouse) end
+    local rosterPages=math.max(1,math.ceil(#visible/4))
+    rosterPage=math.max(0,math.min(rosterPage,rosterPages-1))
+    local rosterSlots={}
+    for i=1,4 do
+        local row=visible[rosterPage*4+i]
+        if row then
+            local a=crewArea(i)
+            rosterSlots[#rosterSlots+1]={area=a,row=row}
+        end
+    end
+    skinPanel(expanded and AREA or SELECTOR,p)
+    center(FONT_TITLE,139,6,"CREW INTERACTION",p.white)
+    local hoverKey
+    for _,item in ipairs(rosterSlots) do
+        local a,r=item.area,item.row
+        local over=inside(mouse.x,mouse.y,a)
+        skinButton(a,true,over,p.edge,p.panel,selected==r.id)
+        local tx=records[r.id]
+        -- Preview the reserved form and distinguish members with a pending change.
+        sprite(tx and tx.option.race or r.race,a.x+a.w/2,a.y+23,1)
+        if tx then center(FONT_BOLD_COMPACT,a.x+a.w-9,a.y+3,"+",p.green) end
+        center(FONT_BODY,a.x+a.w/2,a.y+45,fitName(FONT_BODY,r.name,a.w-8),p.white)
+        if over then hoverKey="morph:crew:"..r.id end
+    end
+    if rosterPages>1 then
+        drawArrow(RPREV,-1,true,mouse,p); drawArrow(RNEXT,1,true,mouse,p)
+    end
+    if not expanded then
+        hoverSound(hoverKey)
+        frameState={area=SELECTOR,row=selectedRow,slots={},roster=rosterSlots,pages=1,rosterPages=rosterPages}
+        return
+    end
+    local current=byRace[selectedRow.race]
+    local opts=availableOptions(ship,selectedRow)
+    if #opts==0 then
+        center(FONT_BOLD_COMPACT,439,50,"NO AVAILABLE TRANSFORMATIONS",p.muted)
+    end
+    local pages=math.max(1,math.ceil(#opts/ROWS))
+    page=math.max(0,math.min(page,pages-1))
+    local slots={}
+    local hoveredWarning
+    for i=1,ROWS do
+        local o=opts[page*ROWS+i]
+        if o then
+            local a=cardArea(i)
+            local over=inside(mouse.x,mouse.y,a)
+            local tx=records[selectedRow.id]
+            local enabled,reason=allowed(ship,selectedRow,o,tx and tx.option.fuel or 0)
+            local reserved=tx and tx.option.race==o.race
+            skinButton(a,enabled or reserved,over,p.edge,p.panel,reserved)
+            sprite(o.race,a.x+18,a.y+17,0.95)
+            -- A free form needs only its name; show a compact fuel cost
+            -- exclusively for the forms that actually consume fuel.
+            local name=o.name:upper()
+            if o.fuel>0 then
+                left(FONT_BOLD_COMPACT,a.x+34,a.y+3,fitName(FONT_BOLD_COMPACT,name,a.w-38),p.white)
+                local c=enabled and p.white or p.muted
+                local icon=nativeIcon("ui_icons/icon_fuel.png",16)
+                if icon then
+                    Graphics.CSurface.GL_SetColor(color(1,1,1))
+                    renderIcon(icon,a.x+34,a.y+16)
+                    left(FONT_BODY,a.x+52,a.y+18,tostring(o.fuel),c)
+                else
+                    left(FONT_BODY,a.x+34,a.y+18,tostring(o.fuel).." fuel",c)
+                end
+            else
+                local lines=wrapBody(name,a.w-38)
+                local y=a.y+(#lines>1 and 3 or 10)
+                for n=1,math.min(2,#lines) do
+                    left(FONT_BOLD_COMPACT,a.x+34,y+(n-1)*14,fitName(FONT_BOLD_COMPACT,lines[n],a.w-38),p.white)
+                end
+            end
+            slots[#slots+1]={area=a,option=o}
+            if over then
+                hoverKey="morph:form:"..o.race
+                if not enabled and not reserved then hoveredWarning=reason end
+            end
+        end
+    end
+    if pages>1 then
+        drawArrow(PREV,-1,true,mouse,p); drawArrow(NEXT,1,true,mouse,p)
+    end
+    if hoveredWarning then
+        center(FONT_BODY,439,6,fitName(FONT_BODY,hoveredWarning,292),p.red)
+    else
+        left(FONT_BOLD_COMPACT,300,6,fitName(FONT_BOLD_COMPACT,selectedRow.name,130),p.white)
+        left(FONT_BODY,435,6,fitName(FONT_BODY,current and current.name or familyNames[selectedRow.base],pages>1 and 103 or 147),p.muted)
+        if pages>1 then center(FONT_BODY,565,6,(page+1).."/"..pages,p.muted) end
+    end
+    hoverSound(hoverKey)
+    frameState={area=AREA,row=selectedRow,slots=slots,roster=rosterSlots,pages=pages,rosterPages=rosterPages}
+end
+function MORPH.draw(ship,mouse)
+    refreshDismissGuard(ship)
+    local placement=panelPlacement(crewOverCapacity(ship))
+    if dismissGuard then
+        -- Keep the panel visible underneath the live native confirmation,
+        -- but no hover sound or custom hit targets until it is answered.
+        mouse={x=-10000,y=-10000}
+    end
+    local gl=Graphics.CSurface
+    gl.GL_PushMatrix()
+    gl.GL_Translate(placement.x,placement.y,0)
+    gl.GL_Scale(placement.scale,placement.scale,1)
+    gl.GL_Translate(-AREA.x,-AREA.y,0)
+    local ok,err=pcall(drawMorph,ship,panelMouse(mouse,placement),mouse,placement)
+    gl.GL_PopMatrix()
+    if not ok then frameState=nil; error(err,0) end
+    if frameState then frameState.placement=placement end
+    if dismissGuard then frameState=nil; lastHoverKey=nil end
+end
+local applyTransformation
+function MORPH.click(ship,x,y,isRefund)
+    refreshDismissGuard(ship)
+    local excess=crewOverCapacity(ship)
+    if dismissGuard then
+        -- Let native ConfirmWindow handle Yes/No, even in the dock.
+        -- Button height is localized; allow the lower region of the
+        -- anchored window to end the guard, with crew removal verified
+        -- on subsequent frames. Never execute a dock edit on this click.
+        if not isRefund and x>=dismissGuard.x and x<=dismissGuard.x+dismissGuard.w
+            and y>=dismissGuard.y+52 and y<=dismissGuard.y+240 then
+            dismissGuard=nil
+        end
+        frameState=nil
+        return Defines.Chain.CONTINUE
+    end
+    if not isRefund then
+        local candidate=dismissalCandidate(ship,x,y,excess)
+        if candidate then
+            dismissGuard=candidate; frameState=nil
+            return Defines.Chain.CONTINUE
+        end
+    end
+    -- Let Hyperspace process arrows, rename, dismiss, and crew reordering.
+    if not isRefund and not excess then
+        if inside(x,y,MANIFEST_PREV) then changeNativePage(-1)
+        elseif inside(x,y,MANIFEST_NEXT) then changeNativePage(1) end
+    end
+    local f=frameState
+    -- A modal can open/close between two renders. Never consume its click
+    -- using hitboxes from the old interaction mode.
+    if not f or f.placement.excess~=excess then
+        frameState=nil; return Defines.Chain.CONTINUE
+    end
+    local mouse=panelMouse({x=x,y=y},f.placement)
+    if not inside(mouse.x,mouse.y,f.area) then
+        if not isRefund and not excess then
+            local rows=roster(ship)
+            local native=nativeHover(ship,rows,{x=x,y=y})
+            if native and native.base then
+                local visible={}
+                for _,r in ipairs(rows) do if r.base then visible[#visible+1]=r end end
+                local row,index=find(visible,native.id)
+                if row then select(row,index); expanded=true end
+            end
+        end
+        return Defines.Chain.CONTINUE
+    end
+    x,y=mouse.x,mouse.y
+    if isRefund then
+        -- Only refund a member actually targeted by this click.
+        local id
+        for _,slot in ipairs(f.roster) do if inside(x,y,slot.area) then id=slot.row.id; break end end
+        if not id then
+            for _,slot in ipairs(f.slots) do if inside(x,y,slot.area) then id=f.row.id; break end end
+        end
+        if id and refund(ship,id) then playNativeSound(SOUND_UNDO) end
+        return Defines.Chain.PREEMPT
+    end
+    for _,slot in ipairs(f.roster) do
+        if inside(x,y,slot.area) then select(slot.row); expanded=true; playNativeSound(SOUND_SELECT); return Defines.Chain.PREEMPT end
+    end
+    if f.rosterPages>1 and (inside(x,y,RPREV) or inside(x,y,RNEXT)) then
+        rosterPage=(rosterPage+(inside(x,y,RPREV) and -1 or 1))%f.rosterPages
+        playNativeSound(SOUND_SELECT)
+    elseif f.pages>1 and (inside(x,y,PREV) or inside(x,y,NEXT)) then
+        page=(page+(inside(x,y,PREV) and -1 or 1))%f.pages
+        playNativeSound(SOUND_SELECT)
+    else
+        for _,slot in ipairs(f.slots) do
+            if inside(x,y,slot.area) then
+                local o=slot.option
+                local old=records[f.row.id]
+                if old and old.option.race==o.race and not excess then
+                    refund(ship,f.row.id); playNativeSound(SOUND_UNDO)
+                else
+                    local rows=roster(ship)
+                    local row=find(rows,f.row.id)
+                    local credit=old and old.option.fuel or 0
+                    if row and row.race==f.row.race and allowed(ship,row,o,credit) then
+                        -- The new recruit can be the required sample. During
+                        -- mandatory dismissal confirm immediately, before the
+                        -- recruit can be dismissed and the sample lost.
+                        if excess then
+                            if old then refund(ship,row.id) end
+                            adjustHold(ship,o.fuel)
+                            local success=applyTransformation(ship,{id=row.id,source=row.race,option=o})
+                            frameState=nil
+                            playNativeSound(success and SOUND_SELECT or SOUND_FAIL)
+                        else
+                            adjustHold(ship,o.fuel-credit)
+                            records[row.id]={id=row.id,source=row.race,option=o}
+                            diagnostic("Morph selection: "..row.id.." "..row.race.." -> "..o.race)
+                            if not old then order[#order+1]=row.id end
+                            playNativeSound(SOUND_SELECT)
+                        end
+                    else playNativeSound(SOUND_FAIL) end
+                end
+                break
+            end
+        end
+    end
+    return Defines.Chain.PREEMPT
+end
+applyTransformation=function(ship,tx)
+    local function settle(success)
+        -- The price was reserved on click. Release its hold after success,
+        -- or return the full price if the exact selected crew did not change.
+        if success then
+            local vars=Hyperspace.playerVariables
+            vars[HOLD]=math.max(0,(vars[HOLD] or 0)-tx.option.fuel)
+        else adjustHold(ship,-tx.option.fuel) end
+    end
+    local rows=roster(ship)
+    local row=find(rows,tx.id)
+    if not row or row.race~=tx.source or not allowed(ship,row,tx.option,tx.option.fuel) then
+        settle(false)
+        diagnostic("Morph transformation cancelled: requirements changed")
+        return false
+    end
+    -- HS 1.23.2 exposes both ActivatedPower constructors and ActivatePower
+    -- to Lua. The native method itself calls CrewMember_Extend::TransformRace
+    -- on the power's owner, reinitializing its real blueprint, animation and
+    -- stats. This deliberately avoids the race-based XML random selector.
+    --
+    -- Use a fresh, otherwise empty definition. Do not register it in the
+    -- crew's real powers, run PreparePower, edit type/species, mask other
+    -- crew, or fire a dialogue. Keep both Lua-owned objects alive until the
+    -- synchronous call and verification finish.
+    local target=row.crew
+    local definition,power
+    local ok,err=pcall(function()
+        local room=target.iRoomId
+        if type(room)~="number" or room<0 then error("crew has no valid room") end
+        definition=Hyperspace.ActivatedPowerDefinition()
+        definition.transformRace=tx.option.race
+        -- Name the private power for other addons' ACTIVATE_POWER callbacks.
+        pcall(function() definition.name="OUI_MORPH_TRANSFORM" end)
+        power=Hyperspace.ActivatedPower(definition,target)
+        power.powerShip=target.currentShipId
+        power.powerRoom=room
+        diagnostic("Morph native power dispatch: "..tx.id.." "..tx.source.." -> "..tx.option.race)
+        power:ActivatePower()
+    end)
+    local verified,changed=pcall(function()
+        return target.extend.selfId==tx.id and target.species==tx.option.race
+            and (target.type==tx.option.race or target.extend.transformRace==tx.option.race)
+    end)
+    if verified and changed then
+        settle(true)
+        diagnostic("Morph transformed: "..tx.id.." -> "..tx.option.race)
+        return true
+    else
+        settle(false)
+        diagnostic("Morph transformation cancelled, fuel refunded: "..tostring(err or "native power did not change the crew")
+            .." (call="..tostring(ok)..")")
+        return false
+    end
+end
+function MORPH.tick(ship)
+    if #pending==0 then return end
+    local gui=Hyperspace.App.gui
+    if not ship then pending={}; return end
+    if sessionOpen or gui.menu_pause or gui.choiceBoxOpen or gui.event_pause then return end
+    applyTransformation(ship,table.remove(pending,1))
+end
+end
+
+
+-- WEAPON INTERACTIONS: HEKTAR MODULES AND WEAPON/DRONE MODES (MV 5.5.1)
+-- Native weapon variants and storage-module blueprints, NOT stat edits.
+-- Equipment is a native window whose boxes are not exposed to Lua.
+-- Keep a side selector independent of native slot counts/drag order.
+-- Stage free edits, and commit after the entire native window closes.
+local MODULAR={}
+do
+local A={"ACCURACY","FIRE","HULL","POWER"}
+local S={"BIO","COOLDOWN","LOCKDOWN","PIERCE","STUN"}
+local names={ACCURACY="ACCURACY",FIRE="FIRESTARTER",HULL="HULLBUSTER",POWER="POWER",
+ BIO="RAD",COOLDOWN="COOLDOWN",LOCKDOWN="LOCKDOWN",PIERCE="PIERCE",STUN="NEURAL"}
+local moduleIds,moduleById,moduleGroups,moduleIcons={},{},{},{}
+for k in pairs(names) do
+ moduleIds[k]="MODULE_"..k
+ moduleById[moduleIds[k]]=k
+ local stem=k=="HULL" and "hullbust" or k:lower()
+ moduleIcons[k]="weapon_modular/module_"..stem..".png"
+end
+for _,k in ipairs(A) do moduleGroups[k]="attribute" end
+for _,k in ipairs(S) do moduleGroups[k]="status" end
+local families={
+ {id="LASER",label="LASER",art="modular_laser",frames=13,fw=24,fh=65},
+ {id="BEAM",label="BEAM",art="modular_beam",frames=10,fw=36,fh=49,no={ACCURACY=true,LOCKDOWN=true}},
+ {id="MISSILE",label="MISSILE",art="modular_missiles",frames=3,fw=35,fh=59,no={PIERCE=true}},
+ {id="ION",label="ION",art="modular_ion",frames=7,fw=33,fh=58},
+ {id="CHARGE",label="CHARGER",art="modular_charger",frames=10,fw=42,fh=56,no={PIERCE=true},boss=true},
+ {id="CHARGE_CHAOS",label="CHAOS CHARGER",art="modular_charger_chaos",frames=10,fw=42,fh=56,no={PIERCE=true},boss=true},
+}
+local byId,familiesByKey={},{}
+local function combo(a,s) return (a or "")..":"..(s or "") end
+for _,f in ipairs(families) do
+ f.variants={}
+ familiesByKey[f.id]=f
+ for i=0,#A do for j=0,#S do
+  local a,s=A[i],S[j]
+  if not (f.no and ((a and f.no[a]) or (s and f.no[s]))) then
+   local id="MODULAR_"..f.id.."_"..(a or "BASE")..(s and "_"..s or "")
+   local v={id=id,f=f,a=a,s=s}
+   byId[id]=v
+   f.variants[combo(a,s)]=v
+  end
+ end end
+end
+-- MULTIVERSE 5.5.1: catalogue generated from COMBAT_CHECK_TOGGLE choices and their exact remove/reward events.
+-- Groups are mutually reachable; do not infer modes from ID suffixes. Loot/chaos variants stay separate.
+local modeGroups={
+ {label="COMBAT DRONE",short="COMBAT I",kind="drone",modes={
+  {id="COMBAT_1_LASER",mode="LASER",art="drone_combat_l"},
+  {id="COMBAT_1_BEAM",mode="BEAM",art="drone_combat_b"},
+ }},
+ {label="COMBAT DRONE 2",short="COMBAT II",kind="drone",modes={
+  {id="COMBAT_2_LASER",mode="LASER",art="drone_combat2_l"},
+  {id="COMBAT_2_BEAM",mode="BEAM",art="drone_combat2_b"},
+ }},
+ {label="ASSAULT DRONE",short="ASSAULT",kind="drone",modes={
+  {id="ASSAULT_PARTICLE",mode="PARTICLE",art="drone_particle_t"},
+  {id="ASSAULT_PIERCE",mode="PIERCE",art="drone_particle_p"},
+ }},
+ {label="GUARDIAN DRONE I",short="GUARD I",kind="drone",modes={
+  {id="GUARDIAN_1_MISSILE",mode="ANTI-MISSILE",art="drone_togguardian_m"},
+  {id="GUARDIAN_1_DRONE",mode="ANTI-DRONE",art="drone_togguardian_d"},
+ }},
+ {label="GUARDIAN DRONE II",short="GUARD II",kind="drone",modes={
+  {id="GUARDIAN_2_MISSILE",mode="ANTI-MISSILE",art="drone_togguardian2_m"},
+  {id="GUARDIAN_2_DRONE",mode="ANTI-DRONE",art="drone_togguardian2_d"},
+ }},
+ {label="AMPHI-DRONE",short="AMPHI",kind="drone",modes={
+  {id="AMPHI_COMBAT",mode="COMBAT",art="drone_amphi_c"},
+  {id="AMPHI_DEFENSE",mode="DEFENSE",art="drone_amphi_d"},
+ }},
+ {label="LOOT AMPHI-DRONE",short="L. AMPHI",kind="drone",modes={
+  {id="LOOT_ESTATE_1_COMBAT",mode="COMBAT",art="loot_estate_1_c"},
+  {id="LOOT_ESTATE_1_DEFENSE",mode="DEFENSE",art="loot_estate_1_d"},
+ }},
+ {label="HELLRAISER DRONE",short="HELL",kind="drone",modes={
+  {id="HELLRAISER_HULL",mode="ANTI-HULL",art="drone_hellraiser_h"},
+  {id="HELLRAISER_FIRE",mode="FIRE",art="drone_hellraiser_f"},
+ }},
+ {label="HELLRAISER+ DRONE",short="HELL+",kind="drone",modes={
+  {id="HELLRAISER_HULL_PLAYER",mode="ANTI-HULL",art="drone_hellraiser_h"},
+  {id="HELLRAISER_FIRE_PLAYER",mode="FIRE",art="drone_hellraiser_f"},
+ }},
+ {label="PESTILENCE DRONE",short="PEST",kind="drone",modes={
+  {id="PEST_RAD",mode="RAD",art="drone_pest_b"},
+  {id="PEST_DEBUFF",mode="DEBUFF",art="drone_pest_s"},
+ }},
+ {label="CONSERV. DRONE",short="CONS.",kind="drone",modes={
+  {id="COMBAT_CONSERVATIVE_LASER",mode="LASER",art="drone_conservative_l"},
+  {id="COMBAT_CONSERVATIVE_BEAM",mode="BEAM",art="drone_conservative_b"},
+ }},
+ {label="AUTO CONSERV. DRONE",short="L. CONS.",kind="drone",modes={
+  {id="LOOT_AUTO_1_LASER",mode="LASER",art="loot_auto_l"},
+  {id="LOOT_AUTO_1_BEAM",mode="BEAM",art="loot_auto_b"},
+ }},
+ {label="BATTLE DRONE",short="BATTLE",kind="drone",modes={
+  {id="BATTLETOG_DEFEND",mode="ANTI-PERSONNEL",crew="drone_battle"},
+  {id="BATTLETOG_BOARDER",mode="BOARDING",crew="drone_battle"},
+ }},
+ {label="SEPARATIST BATTLE DRONE",short="L. BATTLE",kind="drone",modes={
+  {id="LOOT_SEPARATIST_1_DEFEND",mode="ANTI-PERSONNEL",crew="loot_separatist_1"},
+  {id="LOOT_SEPARATIST_1_BOARDER",mode="BOARDING",crew="loot_separatist_1"},
+ }},
+ {label="BATTLE DRONE II",short="BATTLE II",kind="drone",modes={
+  {id="BATTLETOG2_DEFEND",mode="ANTI-PERSONNEL",crew="drone_battle2"},
+  {id="BATTLETOG2_BOARDER",mode="BOARDING",crew="drone_battle2"},
+ }},
+ {label="RECON DRONE",short="RECON",kind="drone",modes={
+  {id="RECON_DEFENSE",mode="DEFENSE",crew="drone_recon_defense"},
+  {id="RECON_BOARDER",mode="BOARDING",crew="drone_recon_boarder"},
+ }},
+ {label="DR. DRONE",short="DOCTOR",kind="drone",modes={
+  {id="DOCTOR_DEFENSE",mode="DEFENSE",crew="doctor"},
+  {id="DOCTOR_BOARDER",mode="BOARDING",crew="doctor"},
+ }},
+ {label="GRAZIER DRONE",short="GRAZIER",kind="drone",modes={
+  {id="GRAZIER_BATTLE",mode="ANTI-PERSONNEL",crew="drone_vamp_grazier"},
+  {id="GRAZIER_BOARDER",mode="BOARDING",crew="drone_vamp_grazier"},
+ }},
+ {label="SURGEON",short="SURGEON",kind="drone",modes={
+  {id="SURGEON_BATTLE",mode="DEFENSE",crew="surgeon"},
+  {id="SURGEON_BOARDER",mode="BOARDING",crew="surgeon"},
+ }},
+ {label="CHAOS SURGEON",short="SURGEON*",kind="drone",modes={
+  {id="SURGEON_BATTLE_CHAOS",mode="DEFENSE",crew="surgeon_chaos"},
+  {id="SURGEON_BOARDER_CHAOS",mode="BOARDING",crew="surgeon_chaos"},
+ }},
+ {label="FOREMAN",short="FOREMAN",kind="drone",modes={
+  {id="FOREMAN_BATTLE",mode="DEFENSE",crew="drone_vamp_foreman"},
+  {id="FOREMAN_BOARDER",mode="BOARDING",crew="drone_vamp_foreman"},
+ }},
+ {label="CHAOTIC FOREMAN",short="FOREMAN*",kind="drone",modes={
+  {id="FOREMAN_BATTLE_CHAOS",mode="DEFENSE",crew="drone_vamp_foreman_chaos"},
+  {id="FOREMAN_BOARDER_CHAOS",mode="BOARDING",crew="drone_vamp_foreman_chaos"},
+ }},
+ {label="HOLO-DRONE",short="HOLO",kind="drone",modes={
+  {id="HOLODRONE_BATTLE",mode="ASSIST",crew="drone_holodrone"},
+  {id="HOLODRONE_BOARDER",mode="BOARDING",crew="drone_holodrone"},
+ }},
+ {label="CHAOS HOLO-DRONE",short="HOLO*",kind="drone",modes={
+  {id="HOLODRONE_BATTLE_CHAOS",mode="ASSIST",crew="drone_holodrone_chaos"},
+  {id="HOLODRONE_BOARDER_CHAOS",mode="BOARDING",crew="drone_holodrone_chaos"},
+ }},
+ {label="ATOM DRONE",short="ATOM",kind="drone",modes={
+  {id="ATOM_DEFEND",mode="ANTI-PERSONNEL",crew="atom"},
+  {id="ATOM_BOARDER",mode="BOARDING",crew="atom"},
+ }},
+ {label="ROYAL ATOM DRONE",short="R. ATOM",kind="drone",modes={
+  {id="ATOMR_DEFEND",mode="ANTI-PERSONNEL",crew="atomr"},
+  {id="ATOMR_BOARDER",mode="BOARDING",crew="atomr"},
+ }},
+ {label="ROOMBA",short="ROOMBA",kind="drone",modes={
+  {id="ROOMBA_DEFEND",mode="ANTI-PERSONNEL",crew="roomba"},
+  {id="ROOMBA_BOARDER",mode="BOARDING",crew="roomba"},
+ }},
+ {label="BUTLER",short="BUTLER",kind="drone",modes={
+  {id="BUTLER_DEFENSE",mode="ANTI-PERSONNEL",crew="butler"},
+  {id="BUTLER_BOARDER",mode="BOARDING",crew="butler"},
+ }},
+ {label="YINYANG DRONE",short="YY",kind="drone",modes={
+  {id="YINYANG_BATTLE",mode="ANTI-PERSONNEL",crew="drone_yinyang"},
+  {id="YINYANG_BOARDER",mode="BOARDING",crew="drone_yinyang_board"},
+ }},
+ {label="CHAOS YINYANG DRONE",short="YY*",kind="drone",modes={
+  {id="YINYANG_BATTLE_CHAOS",mode="ANTI-PERSONNEL",crew="drone_yinyang_chaos"},
+  {id="YINYANG_BOARDER_CHAOS",mode="BOARDING",crew="drone_yinyang_chaos"},
+ }},
+ {label="TRINITY",short="TRINITY",kind="drone",modes={
+  {id="DEFENSE_TRINITY_MISSILE",mode="ANTI-MISSILE",art="boss_engic"},
+  {id="DEFENSE_TRINITY_DRONE",mode="ANTI-DRONE",art="boss_engic"},
+  {id="DEFENSE_TRINITY_PROJECTILE",mode="ANTI-PROJECTILE",art="boss_engic"},
+ }},
+ {label="A55",short="A5540L3",kind="drone",modes={
+  {id="A55_BATTLE",mode="SHIPBOARD",crew="a55"},
+  {id="A55_BOARDER",mode="BOARDING",crew="a55"},
+ }},
+ {label="GANA",short="GANA",kind="drone",modes={
+  {id="GANA_BATTLE",mode="SHIPBOARD",crew="gana"},
+  {id="GANA_BOARDER",mode="BOARDING",crew="gana"},
+ }},
+ {label="AMP ION",short="ION",kind="drone",modes={
+  {id="ION_1_AMP2",mode="2 POWER",art="drone_ion1_a1"},
+  {id="ION_1_AMP3",mode="3 POWER",art="drone_ion1_a2"},
+  {id="ION_1_AMP4",mode="4 POWER",art="drone_ion1_a3"},
+ }},
+ {label="AMP ENERGY",short="ENERGY",kind="drone",modes={
+  {id="ENERGY_1_AMP2",mode="2 POWER",art="drone_energy1_a1"},
+  {id="ENERGY_1_AMP3",mode="3 POWER",art="drone_energy1_a2"},
+  {id="ENERGY_1_AMP4",mode="4 POWER",art="drone_energy1_a3"},
+ }},
+ {label="AMP PINPOINT",short="PINPOINT",kind="drone",modes={
+  {id="FOCUS_1_AMP2",mode="2 POWER",art="drone_focus_a1"},
+  {id="FOCUS_1_AMP3",mode="3 POWER",art="drone_focus_a2"},
+  {id="FOCUS_1_AMP4",mode="4 POWER",art="drone_focus_a3"},
+ }},
+ {label="AMP FLAK",short="FLAK",kind="drone",modes={
+  {id="FLAK_1_AMP2",mode="2 POWER",art="drone_flak_a1"},
+  {id="FLAK_1_AMP3",mode="3 POWER",art="drone_flak_a2"},
+  {id="FLAK_1_AMP4",mode="4 POWER",art="drone_flak_a3"},
+ }},
+ {label="AUGMENTED AMP FLAK",short="L. FLAK",kind="drone",modes={
+  {id="LOOT_AUG_1_AMP2",mode="2 POWER",art="loot_aug_a1"},
+  {id="LOOT_AUG_1_AMP3",mode="3 POWER",art="loot_aug_a2"},
+  {id="LOOT_AUG_1_AMP4",mode="4 POWER",art="loot_aug_a3"},
+ }},
+ {label="TOGGLE FLAK",short="TOGGLE",kind="weapon",modes={
+  {id="SHOTGUN_TOGGLE_FIRE",mode="FIRE",art="weapon_bossloot/toggle_flak_fire.png",fw=67,fh=79,tw=1072,th=79},
+  {id="SHOTGUN_TOGGLE_ION",mode="ELECTRIC",art="weapon_bossloot/toggle_flak_ion.png",fw=67,fh=79,tw=1072,th=79},
+  {id="SHOTGUN_TOGGLE_TOXIC",mode="RAD",art="weapon_bossloot/toggle_flak_toxic.png",fw=67,fh=79,tw=1072,th=79},
+ }},
+ {label="PROJECTOR",short="PROJECTOR",kind="weapon",modes={
+  {id="SCANNER_RECON",mode="RECON",art="weapon_misc/scanner.png",fw=40,fh=50,tw=1600,th=50},
+  {id="SCANNER_BAIT",mode="BAIT",art="weapon_misc/scanner.png",fw=40,fh=50,tw=1600,th=50},
+ }},
+}
+local modeGroupsByKey={}
+for _,group in ipairs(modeGroups) do
+ group.key=group.modes[1].id
+ modeGroupsByKey[group.key]=group
+ for _,v in ipairs(group.modes) do
+  v.group=group; v.kind=group.kind; byId[v.id]=v
+ end
+end
+
+-- Addon registrations use explicit blueprint IDs and combinations, not
+-- suffix inference. All requests are validated atomically before publication.
+local function uniqueItem(id,seen)
+ EXT.check(not byId[id] and not moduleById[id] and not seen[id],"duplicate equipment blueprint: "..id)
+ seen[id]=true
+end
+local function customWeaponArt(art)
+ if art==nil then return {} end
+ EXT.check(type(art)=="table","weapon art must be a table")
+ local fw=EXT.integer(art.frameWidth,1,4096,"art.frameWidth")
+ local fh=EXT.integer(art.frameHeight,1,4096,"art.frameHeight")
+ return {art=EXT.text(art.path,"art.path"),fw=fw,fh=fh,
+  tw=EXT.integer(art.sheetWidth,fw,16384,"art.sheetWidth"),
+  th=EXT.integer(art.sheetHeight,fh,16384,"art.sheetHeight")}
+end
+EXT.api.registerModule=EXT.wrap(function(spec)
+ EXT.check(type(spec)=="table","module must be a table")
+ local k=EXT.id(spec.key,"module.key")
+ local id=EXT.id(spec.id,"module.id")
+ EXT.check(not moduleIds[k],"duplicate module key: "..k)
+ uniqueItem(id,{})
+ local name=EXT.text(spec.name,"module.name")
+ local group=spec.group
+ EXT.check(group=="attribute" or group=="status","module.group must be attribute or status")
+ local path=spec.iconPath and EXT.text(spec.iconPath,"module.iconPath")
+ moduleIds[k],moduleById[id],moduleGroups[k],names[k],moduleIcons[k]=id,k,group,name,path
+ table.insert(group=="attribute" and A or S,k)
+end)
+local function prepareModular(f,entries)
+ local additions,seen={},{}
+ for _,spec in ipairs(EXT.sequence(entries,"variants",1,512)) do
+  EXT.check(type(spec)=="table","variant must be a table")
+  local id=EXT.id(spec.id,"variant.id")
+  uniqueItem(id,seen)
+  local a=spec.attribute and EXT.id(spec.attribute,"variant.attribute")
+  local st=spec.status and EXT.id(spec.status,"variant.status")
+  EXT.check(not a or moduleGroups[a]=="attribute","unknown attribute module: "..tostring(a))
+  EXT.check(not st or moduleGroups[st]=="status","unknown status module: "..tostring(st))
+  local key=combo(a,st)
+  EXT.check(not f.variants[key] and not additions[key],"duplicate modular combination: "..key)
+  local v=customWeaponArt(spec.art)
+  v.id,v.f,v.a,v.s,v.custom=id,f,a,st,true
+  additions[key]=v
+ end
+ local function has(a,st)
+  local key=combo(a,st)
+  return f.variants[key] or additions[key]
+ end
+ EXT.check(has(nil,nil),"modular family requires its base variant")
+ for _,v in pairs(additions) do
+  EXT.check(has(v.a,nil) and has(nil,v.s),"combined variant requires its single-module variants")
+ end
+ return additions
+end
+local function publishModular(f,additions)
+ for key,v in pairs(additions) do f.variants[key]=v; byId[v.id]=v end
+end
+EXT.api.registerModularFamily=EXT.wrap(function(spec)
+ EXT.check(type(spec)=="table","modular family must be a table")
+ local key=EXT.id(spec.key,"family.key")
+ EXT.check(not familiesByKey[key],"duplicate modular family: "..key)
+ local f={id=key,label=EXT.text(spec.label,"family.label"),variants={}}
+ local additions=prepareModular(f,spec.variants)
+ familiesByKey[key]=f
+ publishModular(f,additions)
+end)
+EXT.api.registerModularVariants=EXT.wrap(function(key,entries)
+ EXT.id(key,"family.key")
+ local f=familiesByKey[key]
+ EXT.check(f,"unknown modular family: "..key)
+ publishModular(f,prepareModular(f,entries))
+end)
+local function prepareModes(group,entries,min)
+ local additions,seen={},{}
+ for _,spec in ipairs(EXT.sequence(entries,"modes",min,64)) do
+  EXT.check(type(spec)=="table","mode must be a table")
+  local id=EXT.id(spec.id,"mode.id")
+  uniqueItem(id,seen)
+  local v
+  if group.kind=="weapon" then
+   v=customWeaponArt(spec.art)
+  else
+   v={imagePath=spec.art and EXT.text(spec.art,"mode.art"),
+      crew=spec.crew and EXT.id(spec.crew,"mode.crew")}
+   EXT.check(not (v.imagePath and v.crew),"choose either drone art or crew icon")
+  end
+  v.id,v.mode,v.kind,v.group,v.custom=id,EXT.text(spec.mode,"mode.mode"),group.kind,group,true
+  additions[#additions+1]=v
+ end
+ return additions
+end
+local function publishModes(group,additions)
+ for _,v in ipairs(additions) do
+  byId[v.id]=v
+  table.insert(group.modes,v)
+ end
+end
+EXT.api.registerModeGroup=EXT.wrap(function(spec)
+ EXT.check(type(spec)=="table","mode group must be a table")
+ local key=EXT.id(spec.key,"group.key")
+ EXT.check(not modeGroupsByKey[key],"duplicate mode group: "..key)
+ EXT.check(spec.kind=="weapon" or spec.kind=="drone","group.kind must be weapon or drone")
+ local group={key=key,label=EXT.text(spec.label,"group.label"),
+  short=spec.short and EXT.text(spec.short,"group.short"),kind=spec.kind,modes={}}
+ local additions=prepareModes(group,spec.modes,2)
+ modeGroupsByKey[key]=group
+ publishModes(group,additions)
+end)
+EXT.api.registerModeVariants=EXT.wrap(function(key,entries)
+ EXT.id(key,"group.key")
+ local group=modeGroupsByKey[key]
+ EXT.check(group,"unknown mode group: "..key)
+ publishModes(group,prepareModes(group,entries,1))
+end)
+
+local AREA={x=0,y=0,w=INTERACTION_DOCK.w,h=INTERACTION_DOCK.h}
+local COMPACT={x=0,y=0,w=INTERACTION_DOCK.compact,h=INTERACTION_DOCK.h}
+local PREV={x=3,y=44,w=18,h=29}
+local NEXT={x=257,y=44,w=18,h=29}
+local MOD_PREV={x=279,y=44,w=20,h=29}
+local MOD_NEXT={x=578,y=44,w=20,h=29}
+local selected,page,modulePage,frameState,records,pending=nil,0,0,nil,{},nil
+local notice=nil
+local snapshotWarning=false
+local blueprintKnown={}
+local consumedLeft,consumedRight=false,false
+local function bump(t,id,n) t[id]=(t[id] or 0)+n; if t[id]==0 then t[id]=nil end end
+local function copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
+local function equal(a,b)
+ for k,v in pairs(a) do if b[k]~=v then return false end end
+ for k,v in pairs(b) do if a[k]~=v then return false end end
+ return true
+end
+function MODULAR.isTab(tab)
+ if type(tab)~="string" then return false end
+ tab=tab:lower()
+ return tab=="equipment" or tab=="equip" or tab=="cargo" or tab=="equipment_screen"
+end
+-- Count exact IDs from the engine, never HasEquipment aliases.
+-- GetCargoHold is a compact list, not a reliable native slot index.
+local function snapshot(ship)
+ local ok,out=pcall(function()
+  local equip=Hyperspace.App.gui.equipScreen
+  local cargo=equip:GetCargoHold()
+  local ws,ds=ship.weaponSystem,ship.droneSystem
+  local cap=ws and ship.myBlueprint.weaponSlots or 0
+  local dcap=ds and ship.myBlueprint.droneSlots or 0
+  local function validCap(n) return type(n)=="number" and n>=0 and n%1==0 and n<=32 end
+  if not validCap(cap) or not validCap(dcap) then return end
+  local result={rows={},counts={},weapons={},droneCounts={},cargo={},droneEntries={},
+    droneByUid={},nw=0,nd=0,nc=0,cap=cap,dcap=dcap,equip=equip}
+  local occurrences={}
+  local function item(id,loc,slot)
+   if type(id)~="string" or id=="" then error("unknown equipment blueprint") end
+   bump(result.counts,id,1)
+   local where=loc=="weapon" and result.weapons or loc=="drone" and result.droneCounts or result.cargo
+   bump(where,id,1)
+   if loc=="weapon" then result.nw=result.nw+1
+   elseif loc=="drone" then result.nd=result.nd+1 else result.nc=result.nc+1 end
+   local v=byId[id]
+   if v then
+    -- Mode changes distinguish a mounted copy from one in cargo, even
+    -- with the same blueprint. Identical copies within one location
+    -- are interchangeable, as in MV's original toggle event.
+    local base=id..(v.group and (":"..loc) or "")
+    bump(occurrences,base,1)
+    result.rows[#result.rows+1]={key=base..":"..occurrences[base],v=v,loc=loc,slot=slot}
+   end
+  end
+  if ws then
+   local w=ws.weapons
+   for i=0,w:size()-1 do item(w[i].blueprint.name,"weapon",i+1) end
+  end
+  if ds then
+   local d=ds.drones
+   for i=0,d:size()-1 do
+    local drone=d[i]
+    local id=drone.blueprint.name
+    item(id,"drone",i+1)
+    -- MV's toggle-exploit-fix preserves destroyedTimer. Capture it
+    -- before any native deletion, not through a dangling drone pointer.
+    local ok,uid,timer=pcall(function() return drone.selfId,drone.destroyedTimer end)
+    local entry={id=id,uid=ok and uid or nil,timer=ok and timer or nil,obj=drone}
+    result.droneEntries[#result.droneEntries+1]=entry
+    if entry.uid~=nil then result.droneByUid[entry.uid]=entry end
+   end
+  end
+  for i=0,cargo:size()-1 do item(cargo[i],"cargo",nil) end
+  return result
+ end)
+ if ok then return out end
+end
+local function located(state,loc)
+ return loc=="weapon" and state.weapons or loc=="drone" and state.droneCounts or state.cargo
+end
+local function kindOf(id)
+ return byId[id] and byId[id].kind=="drone" and "drone" or "weapon"
+end
+local function timerReadable(state,id)
+ for _,entry in ipairs(state.droneEntries) do
+  if entry.id==id and (type(entry.uid)~="number" or type(entry.timer)~="number") then return false end
+ end
+ return true
+end
+local function safe(ship)
+ local g=Hyperspace.App.gui
+ return ship and not ship.bJumping and not g.dangerLocation and not g.event_pause and not g.choiceBoxOpen
+end
+local function desired(row,rec) return rec and rec.target or row.v end
+local function find(rows,key)
+ for _,r in ipairs(rows) do if r.key==key then return r end end
+end
+local function deltaFor(state,plans)
+ local delta,used,usedAt={},{},{}
+ for _,r in pairs(plans) do
+  local old,new=r.source,r.target
+  if old.id~=new.id then
+   bump(used,old.id,1)
+   if used[old.id]>(state.counts[old.id] or 0) then return nil,"ITEM NO LONGER AVAILABLE" end
+   if old.group then
+    local locKey=r.loc..":"..old.id
+    bump(usedAt,locKey,1)
+    if usedAt[locKey]>(located(state,r.loc)[old.id] or 0) then return nil,"ITEM MOVED OR REMOVED" end
+    if old.kind=="drone" and not timerReadable(state,old.id) then return nil,"DRONE STATE UNAVAILABLE" end
+   end
+   for _,k in ipairs({ "a","s" }) do
+    if old[k] then bump(delta,moduleIds[old[k]],1) end
+    if new[k] then bump(delta,moduleIds[new[k]],-1) end
+   end
+  end
+ end
+ local net=0
+ for id,n in pairs(delta) do
+  if (state.counts[id] or 0)+n<0 then return nil,"MODULE NOT AVAILABLE" end
+  net=net+n
+ end
+ -- All regular cargo panels in MV have four cargo slots. Count actual
+ -- physical weapons and cargo, including unrelated weapons/drones/augs.
+ -- Never trigger the native overflow dialog as a side effect of detach.
+ if state.nw>state.cap or state.nd>state.dcap or state.nc>4 or state.nw+state.nc+net>state.cap+4 then
+  return nil,"NO FREE EQUIPMENT SLOT"
+ end
+ return delta
+end
+local function getBlueprint(id)
+ local ok,bp=pcall(function()
+  if kindOf(id)=="drone" then return Hyperspace.Blueprints:GetDroneBlueprint(id) end
+  return Hyperspace.Blueprints:GetWeaponBlueprint(id)
+ end)
+ if ok and bp and bp.name==id then return bp end
+end
+local function known(id)
+ if blueprintKnown[id]==nil then blueprintKnown[id]=getBlueprint(id)~=nil end
+ return blueprintKnown[id]
+end
+local function modularTarget(v,key)
+ local a,st=v.a,v.s
+ if moduleGroups[key]=="attribute" then
+  if a==key then a=nil else a=key end
+ elseif moduleGroups[key]=="status" then
+  if st==key then st=nil else st=key end
+ else return nil end
+ return v.f.variants[combo(a,st)]
+end
+local function changePlan(state,row,key)
+ if not safe(Hyperspace.ships.player) then return nil,"REQUIRES A SAFE BEACON" end
+ local v=desired(row,records[row.key])
+ local target
+ if v.group then
+  target=byId[key]
+  if not target or target.group~=v.group then return nil,"INCOMPATIBLE MODE" end
+  local addMethod=kindOf(target.id)=="drone" and "AddDrone" or "AddWeapon"
+  local api,available=pcall(function() return type(state.equip[addMethod])=="function" end)
+  if not api or not available then return nil,"NATIVE EQUIPMENT API UNAVAILABLE" end
+ else
+  target=modularTarget(v,key)
+  if not target then return nil,"INCOMPATIBLE MODULE" end
+ end
+ local plan=copy(records)
+ if target.id==row.v.id then plan[row.key]=nil
+ else plan[row.key]={source=row.v,target=target,loc=row.loc,key=row.key} end
+ local delta,err=deltaFor(state,plan)
+ if not delta then return nil,err end
+ if not known(target.id) or not known(row.v.id) then return nil,"EQUIPMENT BLUEPRINT UNAVAILABLE" end
+ for id in pairs(delta) do
+  if not known(id) then return nil,"MODULE BLUEPRINT UNAVAILABLE" end
+ end
+ return plan
+end
+local function adjustModuleCount(state,key)
+ local n=state.counts[moduleIds[key]] or 0
+ for _,r in pairs(records) do
+  for _,field in ipairs({"a","s"}) do
+   if r.source[field]==key then n=n+1 end
+   if r.target[field]==key then n=n-1 end
+  end
+ end
+ return n
+end
+local function shorten(s,max)
+ while #s>1 and textWidth(FONT_BOLD_COMPACT,s)>max do
+  local ok,i=pcall(function() return utf8.offset(s,-1) end)
+  s=s:sub(1,(ok and i or #s)-1)
+ end
+ return s
+end
+local modeArtCache={}
+local function droneSprite(v,a)
+ local gl=Graphics.CSurface
+ if v.crew then
+  local key="crew:"..v.crew
+  if modeArtCache[key]==nil then
+   local ok,bp=pcall(function() return Hyperspace.Blueprints:GetCrewBlueprint(v.crew) end)
+   modeArtCache[key]=ok and bp or false
+  end
+  local bp=modeArtCache[key]
+  if not bp then return false end
+  gl.GL_PushMatrix()
+  local ok=pcall(function()
+   gl.GL_Translate(a.x+a.w/2,a.y+a.h/2)
+   local scale=math.min(a.w/35,a.h/35,1)
+   gl.GL_Scale(scale,scale,1)
+   gl.GL_SetColor(color(1,1,1)); bp:RenderIcon(1.0)
+  end)
+  gl.GL_PopMatrix()
+  return ok
+ end
+ if not v.art and not v.imagePath then return false end
+ local key="drone:"..(v.imagePath or v.art)
+ if modeArtCache[key]==nil then
+  -- Base sprite naming in the native drone renderer. Check existence
+  -- before loading, including alternative port resource prefixes.
+  modeArtCache[key]=false
+  local paths=v.imagePath and {v.imagePath} or {"drones/"..v.art.."_base.png","drones/"..v.art..".png",
+      "drone/"..v.art.."_base.png","drone/"..v.art..".png"}
+  for _,path in ipairs(paths) do
+   local ok,exists=pcall(function() return Hyperspace.Resources:ImageExists(path) end)
+   if ok and exists then
+    local tex=loadTexture(path)
+    if tex then modeArtCache[key]=tex; break end
+   end
+  end
+ end
+ local tex=modeArtCache[key]
+ if not tex then return false end
+ local ok=pcall(function()
+  local w,h=tex.width,tex.height
+  if type(w)~="number" or type(h)~="number" or w<=0 or h<=0 then error("unknown sprite dimensions") end
+  local scale=math.min(a.w/w,a.h/h,1)
+  w,h=w*scale,h*scale
+  gl.GL_BlitImage(tex,a.x+(a.w-w)/2,a.y+(a.h-h)/2,w,h,0,color(1,1,1),false)
+ end)
+ return ok
+end
+local function weaponSprite(v,a)
+ if v.kind=="drone" then return droneSprite(v,a) end
+ local f=v.f
+ local path,fw,fh,u,vh
+ if v.group or v.custom then
+  if not v.art then return false end
+  path,fw,fh,u,vh=v.art,v.fw,v.fh,v.fw/v.tw,v.fh/v.th
+ else
+  path=(f.boss and "weapon_bossloot/" or "weapon_modular/")..f.art.."_"..(v.a or "BASE"):lower()..(v.s and "_"..v.s:lower() or "")..".png"
+  fw,fh,u,vh=f.fw,f.fh,1/f.frames,1
+ end
+ local tex=loadTexture(path)
+ if not tex then return false end
+ local scale=math.min(1,a.w/fh,a.h/fw)
+ local w,h=fw*scale,fh*scale
+ local white=color(1,1,1)
+ local gl=Graphics.CSurface
+ gl.GL_PushMatrix()
+ local ok=pcall(function()
+  gl.GL_SetColor(white)
+  gl.GL_Translate(a.x+a.w/2,a.y+a.h/2)
+  gl.GL_Scale(1,-1,1)
+  gl.GL_Rotate(90,0,0,1)
+  gl.GL_BlitImagePartial(tex,-w/2,-h/2,w,h,0,u,0,vh,1,white,false)
+ end)
+ gl.GL_PopMatrix()
+ gl.GL_SetColor(white)
+ return ok
+end
+local function moduleSprite(k,x,y)
+ local path=moduleIcons[k]
+ local icon=path and nativeIcon(path,43,30)
+ if icon then Graphics.CSurface.GL_SetColor(color(1,1,1)); renderIcon(icon,x,y); return true end
+ return false
+end
+local function placement()
+ return {x=INTERACTION_DOCK.x,y=INTERACTION_DOCK.y-LOCALE_LAYOUT.y,scale=1}
+end
+local function localMouse(mouse,p)
+ return {x=(mouse.x-p.x)/p.scale,y=(mouse.y-p.y)/p.scale}
+end
+local function weaponArea(i)
+ return {x=22+(i-1)*79,y=26,w=76,h=65}
+end
+local function moduleArea(i)
+ return {x=300+((i-1)%2)*139,y=25+math.floor((i-1)/2)*36,w=136,h=34}
+end
+local function availableModules(state,v)
+ local out={}
+ if v.group then
+  for _,option in ipairs(v.group.modes) do
+   if known(option.id) then out[#out+1]={key=option.id,mode=option} end
+  end
+  return out
+ end
+ for i,keys in ipairs({A,S}) do
+  for _,k in ipairs(keys) do
+   local target=modularTarget(v,k)
+   if target and known(target.id) and known(moduleIds[k])
+     and (v.a==k or v.s==k or adjustModuleCount(state,k)>0) then
+    out[#out+1]={key=k,group=i==1 and "ATTRIBUTE" or "STATUS"}
+   end
+  end
+ end
+ return out
+end
+local function drawInner(ship,state,mouse,p)
+ local colors=palette()
+ local row=find(state.rows,selected)
+ if not row then selected=nil;modulePage=0 end
+ local v=row and desired(row,records[row.key])
+ local opts=v and availableModules(state,v) or {}
+ local modulePages=math.max(1,math.ceil(#opts/4))
+ modulePage=math.max(0,math.min(modulePage,modulePages-1))
+ local bounds=row and AREA or COMPACT
+ skinPanel(bounds,colors)
+ center(FONT_TITLE,139,6,"WEAPON INTERACTIONS",colors.white)
+ local pages=math.max(1,math.ceil(#state.rows/3))
+ page=math.max(0,math.min(page,pages-1))
+ local slots,buttons={},{}
+ local hover
+ for i=1,3 do
+  local r=state.rows[page*3+i]
+  if r then
+   local a=weaponArea(i)
+   local over=inside(mouse.x,mouse.y,a)
+   skinButton(a,true,over,colors.edge,colors.panel,r.key==selected)
+   local preview=desired(r,records[r.key])
+   if preview.group then
+    local hasArt=weaponSprite(preview,{x=a.x+5,y=a.y+2,w=a.w-10,h=27})
+    local label=preview.group.short or preview.group.label
+    -- Family title also appears in full in the right panel; the small
+    -- card uses the mode and real inventory location.
+    if not hasArt then center(FONT_BODY,a.x+a.w/2,a.y+15,preview.kind=="drone" and "DRONE" or "WEAPON",colors.muted) end
+    center(FONT_BOLD_COMPACT,a.x+a.w/2,a.y+29,shorten(label,a.w-6),colors.white)
+    center(FONT_BODY,a.x+a.w/2,a.y+42,shorten(preview.mode,a.w-6),colors.white)
+    if r.loc=="cargo" then center(FONT_BODY,a.x+a.w/2,a.y+53,"CARGO",colors.muted) end
+   else
+    weaponSprite(preview,{x=a.x+5,y=a.y+3,w=a.w-10,h=36})
+    center(FONT_BOLD_COMPACT,a.x+a.w/2,a.y+(r.loc=="cargo" and 40 or 45),shorten(r.v.f.label,a.w-8),colors.white)
+    if r.loc=="cargo" then center(FONT_BODY,a.x+a.w/2,a.y+52,"CARGO",colors.muted) end
+   end
+   if records[r.key] then center(FONT_TITLE,a.x+a.w-9,a.y+3,"+",colors.green) end
+   slots[#slots+1]={area=a,row=r}
+   if over then hover="hek:weapon:"..r.key end
+  end
+ end
+ if pages>1 then
+  drawArrow(PREV,-1,true,mouse,colors); drawArrow(NEXT,1,true,mouse,colors)
+ end
+ if row then
+  if #opts==0 then center(FONT_BODY,439,50,v.group and "NO AVAILABLE MODES" or "NO AVAILABLE MODULES",colors.muted) end
+  for i=1,4 do
+   local option=opts[modulePage*4+i]
+   if option then
+    local k=option.key
+    local installed=option.mode and v.id==k or v.a==k or v.s==k
+    local a=moduleArea(i)
+    local over=inside(mouse.x,mouse.y,a)
+    local proposed,why=changePlan(state,row,k)
+    local feasible=proposed~=nil
+    skinButton(a,feasible,over,colors.edge,colors.panel,installed)
+    if option.mode then
+     local hasArt=weaponSprite(option.mode,{x=a.x+3,y=a.y+3,w=31,h=28})
+     local tx=hasArt and a.x+37 or a.x+7
+     local label=option.mode.mode
+     local maxW=a.x+a.w-tx-4
+     if textWidth(FONT_BOLD_COMPACT,label)<=maxW then
+      left(FONT_BOLD_COMPACT,tx,a.y+11,label,colors.white)
+     else
+      -- Long mode names use both lines instead of losing the suffix
+      -- that distinguishes e.g. anti-missile from anti-projectile.
+      local prefix,suffix=label:match("^(.-%-)(.+)$")
+      if not prefix then prefix,suffix=label:match("^(.-) (.+)$") end
+      if prefix and suffix then
+       left(FONT_BOLD_COMPACT,tx,a.y+4,shorten(prefix,maxW),colors.white)
+       left(FONT_BOLD_COMPACT,tx,a.y+18,shorten(suffix,maxW),colors.white)
+      else left(FONT_BOLD_COMPACT,tx,a.y+11,shorten(label,maxW),colors.white) end
+     end
+    else
+     local hasArt=moduleSprite(k,a.x+3,a.y+2)
+     local inset=hasArt and 47 or 7
+     left(FONT_BOLD_COMPACT,a.x+inset,a.y+3,shorten(names[k],a.w-inset-4),colors.white)
+     left(FONT_BODY,a.x+inset,a.y+18,installed and "INSTALLED" or option.group,installed and colors.green or colors.muted)
+    end
+    if over then hover="hek:module:"..k; if not feasible then notice=why end end
+    buttons[#buttons+1]={area=a,key=k}
+   end
+  end
+  if modulePages>1 then
+   drawArrow(MOD_PREV,-1,true,mouse,colors);drawArrow(MOD_NEXT,1,true,mouse,colors)
+  end
+  if not safe(ship) then notice="REQUIRES A SAFE BEACON" end
+  if notice then
+   center(FONT_BODY,439,6,shorten(notice,294),colors.red)
+  else
+   center(FONT_BOLD_COMPACT,modulePages>1 and 420 or 439,6,shorten(row.v.group and row.v.group.label or ("MODULAR "..row.v.f.label),modulePages>1 and 220 or 290),colors.white)
+   if modulePages>1 then center(FONT_BODY,565,6,(modulePage+1).."/"..modulePages,colors.muted) end
+  end
+ end
+ hoverSound(hover)
+ frameState={p=p,bounds=bounds,slots=slots,buttons=buttons,row=row,pages=pages,modulePages=modulePages}
+end
+function MODULAR.draw(ship,mouse)
+ frameState=nil
+ local state=snapshot(ship)
+ if not state then
+  if not snapshotWarning then
+   local ok,n=pcall(function() return ship:HasEquipment("HEKTAR_MODULAR_WEAPONS",true) end)
+   if ok and type(n)=="number" and n>0 then
+    diagnostic("Hektar weapon/cargo inventory unavailable on this port")
+    snapshotWarning=true
+   end
+  end
+  return
+ end
+ if pending or #state.rows==0 then return end
+ -- A different blueprint/inventory may replace a selected native weapon
+ -- while the page is open. Keep only valid staged source identities.
+ for key,r in pairs(records) do
+  if not find(state.rows,key) then records[key]=nil end
+ end
+ local p=placement()
+ if not p then return end
+ local gl=Graphics.CSurface
+ notice=nil
+ gl.GL_PushMatrix()
+ gl.GL_Translate(p.x,p.y,0); gl.GL_Scale(p.scale,p.scale,1); gl.GL_Translate(0,-AREA.y,0)
+ local ok,err=pcall(drawInner,ship,state,localMouse(mouse,p),p)
+ gl.GL_PopMatrix()
+ if not ok then frameState=nil; diagnostic("Weapon Interactions panel unavailable: "..tostring(err)) end
+end
+function MODULAR.clearFrame()
+ frameState=nil; selected=nil; page=0; modulePage=0
+end
+function MODULAR.click(ship,x,y,isRefund)
+ local f=frameState
+ if not f then return Defines.Chain.CONTINUE end
+ local state=snapshot(ship)
+ if not state then frameState=nil; return Defines.Chain.CONTINUE end
+ local p=placement()
+ if not p or p.x~=f.p.x or p.scale~=f.p.scale then
+  -- Never use stale geometry after a profile/layout change.
+  frameState=nil; return Defines.Chain.CONTINUE
+ end
+ local m=localMouse({x=x,y=y},f.p)
+ if not inside(m.x,m.y,f.bounds) then return Defines.Chain.CONTINUE end
+ if isRefund then consumedRight=true else consumedLeft=true end
+ for _,slot in ipairs(f.slots) do
+  if inside(m.x,m.y,slot.area) then
+   local row=find(state.rows,slot.row.key)
+   if row then
+    if isRefund then records[row.key]=nil; playNativeSound(SOUND_UNDO)
+    else if selected~=row.key then modulePage=0 end; selected=row.key; playNativeSound(SOUND_SELECT) end
+   end
+   return Defines.Chain.PREEMPT
+  end
+ end
+ if not isRefund and f.pages>1 and (inside(m.x,m.y,PREV) or inside(m.x,m.y,NEXT)) then
+  page=(page+(inside(m.x,m.y,PREV) and -1 or 1))%f.pages
+  selected=nil; modulePage=0
+  playNativeSound(SOUND_SELECT); return Defines.Chain.PREEMPT
+ end
+ if not isRefund and f.modulePages>1 and (inside(m.x,m.y,MOD_PREV) or inside(m.x,m.y,MOD_NEXT)) then
+  modulePage=(modulePage+(inside(m.x,m.y,MOD_PREV) and -1 or 1))%f.modulePages
+  playNativeSound(SOUND_SELECT); return Defines.Chain.PREEMPT
+ end
+ if f.row then
+  local row=find(state.rows,f.row.key)
+  for _,b in ipairs(f.buttons) do
+   if inside(m.x,m.y,b.area) then
+    if row then
+     if isRefund then records[row.key]=nil; playNativeSound(SOUND_UNDO)
+     else
+      local plan,err=changePlan(state,row,b.key)
+      if plan then records=plan; playNativeSound(SOUND_SELECT)
+      else diagnostic("Equipment selection blocked: "..tostring(err)); playNativeSound(SOUND_FAIL) end
+     end
+    end
+    return Defines.Chain.PREEMPT
+   end
+  end
+ end
+ return Defines.Chain.PREEMPT
+end
+function MODULAR.release(isRefund)
+ local consumed=isRefund and consumedRight or (not isRefund and consumedLeft)
+ if isRefund then consumedRight=false else consumedLeft=false end
+ return consumed
+end
+function MODULAR.close(accept)
+ MODULAR.clearFrame()
+ consumedLeft,consumedRight=false,false
+ if not accept then blueprintKnown={}; snapshotWarning=false end
+ if accept and next(records) then pending=records elseif not accept then pending=nil end
+ records={}
+end
+function MODULAR.busy() return pending~=nil end
+-- The native reward path operates by blueprint ID. Identical weapons
+-- (including identical cargo copies) are interchangeable, as in MV.
+-- Revalidate at close and verify the complete inventory after every call.
+local function applyBatch(ship,plans)
+ local before=snapshot(ship)
+ if not before or not safe(ship) then return false,"INVENTORY UNAVAILABLE" end
+ local delta,err=deltaFor(before,plans)
+ if not delta then return false,err end
+ local jobs,consumed,gains={}, {}, {}
+ for _,r in pairs(plans) do
+  if r.source.id~=r.target.id then
+   jobs[#jobs+1]=r
+   bump(consumed,r.source.id,1); bump(gains,r.target.id,1)
+  end
+ end
+ -- Mounted jobs first: fewer identical copies need temporary relocation.
+ table.sort(jobs,function(a,b)
+  if (a.loc=="cargo")~=(b.loc=="cargo") then return b.loc=="cargo" end
+  return a.key<b.key
+ end)
+ for id,n in pairs(delta) do
+  if n<0 then bump(consumed,id,-n) elseif n>0 then bump(gains,id,n) end
+ end
+ local bps,ids={},{}
+ for _,t in ipairs({consumed,gains}) do
+  for id in pairs(t) do
+   ids[id]=true
+   bps[id]=getBlueprint(id)
+   if not bps[id] then return false,"MISSING BLUEPRINT: "..id end
+   local method=kindOf(id)=="drone" and "AddDrone" or "AddWeapon"
+   if type(before.equip[method])~="function" then return false,"NATIVE ADD API UNAVAILABLE" end
+   if kindOf(id)=="drone" and not timerReadable(before,id) then return false,"DRONE STATE UNAVAILABLE" end
+  end
+ end
+ local now=before
+ local function read() now=snapshot(ship); return now end
+ local function remove(id,preferred)
+  local old=now
+  local expected=copy(old.counts); bump(expected,id,-1)
+  local installed=kindOf(id)
+  local checkCargo=not (preferred==installed and (located(old,installed)[id] or 0)>0)
+  pcall(function() ship:RemoveItem(id,checkCargo) end)
+  if not read() or not equal(expected,now.counts) then return false end
+  local loc
+  for _,where in ipairs({"weapon","drone","cargo"}) do
+   if (located(now,where)[id] or 0)<(located(old,where)[id] or 0) then
+    if loc then return false end
+    loc=where
+   end
+  end
+  if not loc then return false end
+  local timer
+  if loc=="drone" then
+   for _,d in ipairs(old.droneEntries) do
+    if d.id==id and d.uid~=nil and not now.droneByUid[d.uid] then
+     if timer~=nil or type(d.timer)~="number" then return false end
+     timer=d.timer
+    end
+   end
+   if timer==nil then return false end
+  end
+  return true,loc,timer
+ end
+ local function add(id,preferred,timer,strict)
+  local old=now
+  local expected=copy(old.counts); bump(expected,id,1)
+  local kind=kindOf(id)
+  local n,cap=kind=="drone" and old.nd or old.nw,kind=="drone" and old.dcap or old.cap
+  local forceCargo
+  if strict then forceCargo=preferred=="cargo"
+  else forceCargo=(preferred=="cargo" and old.nc<4) or n>=cap end
+  if (forceCargo and old.nc>=4) or (not forceCargo and n>=cap) then return false end
+  local loc=forceCargo and "cargo" or kind
+  local expectedLoc=copy(located(old,loc)); bump(expectedLoc,id,1)
+  pcall(function()
+   if kind=="drone" then old.equip:AddDrone(bps[id],true,forceCargo)
+   else old.equip:AddWeapon(bps[id],true,forceCargo) end
+  end)
+  if not read() or not equal(expected,now.counts) or not equal(expectedLoc,located(now,loc)) then return false end
+  if loc=="drone" then
+   -- Same anti-exploit invariant as MV's toggle-exploit-fix.lua:
+   -- preserve the destroyed cooldown of the actual removed drone.
+   local added
+   for _,d in ipairs(now.droneEntries) do
+    if d.id==id and d.uid~=nil and not old.droneByUid[d.uid] then
+     if added then return false end
+     added=d
+    end
+   end
+   if not added or type(timer)~="number" then return false end
+   local ok=pcall(function() added.obj.destroyedTimer=timer end)
+   if not ok or not read() then return false end
+   local d=now.droneByUid[added.uid]
+   if not d or d.timer~=timer then return false end
+  end
+  return true
+ end
+ -- Hyperspace exposes removal by ID, not an exact cargo index. When an
+ -- identical mounted copy is chosen by the native routine first, remove
+ -- the cargo copy too, then restore the displaced mounted copies before
+ -- adding the selected target. Timers accompany those mounted drones.
+ local function removePreferred(id,preferred)
+  if (located(now,preferred)[id] or 0)<1 then return false end
+  local displaced={}
+  local attempts=(now.counts[id] or 0)
+  for _=1,attempts do
+   local ok,loc,timer=remove(id,preferred)
+   if not ok then return false end
+   if loc==preferred then
+    for _,d in ipairs(displaced) do
+     if not add(id,d.loc,d.timer,true) then return false end
+    end
+    return true,loc,timer
+   end
+   if preferred~="cargo" or loc~=kindOf(id) then return false end
+   displaced[#displaced+1]={loc=loc,timer=timer}
+  end
+  return false
+ end
+ local function restoreTimer(id)
+  -- Recover the missing original timer multiset, including when native
+  -- removal mistakenly deleted several copies with different timers.
+  local missing={}
+  for _,d in ipairs(before.droneEntries) do
+   if d.id==id and type(d.timer)=="number" then bump(missing,d.timer,1) end
+  end
+  for _,d in ipairs(now.droneEntries) do
+   if d.id==id and (missing[d.timer] or 0)>0 then bump(missing,d.timer,-1) end
+  end
+  local timer
+  for t in pairs(missing) do timer=math.max(timer or t,t) end
+  return timer
+ end
+ local function sameInventory(a,b)
+  return equal(a.counts,b.counts) and equal(a.weapons,b.weapons)
+    and equal(a.droneCounts,b.droneCounts) and equal(a.cargo,b.cargo)
+ end
+ local function rollback()
+  if not now then return false end
+  -- Recover both blueprint totals and their original inventory areas.
+  -- Exact positions inside an area are owned by the engine.
+  for id in pairs(ids) do
+   for _,loc in ipairs({"weapon","drone","cargo"}) do
+    while (located(now,loc)[id] or 0)>(located(before,loc)[id] or 0) do
+     local prior=located(now,loc)[id] or 0
+     removePreferred(id,loc)
+     if not now or (located(now,loc)[id] or 0)>=prior then return false end
+    end
+   end
+  end
+  for id in pairs(ids) do
+   for _,loc in ipairs({"weapon","drone","cargo"}) do
+    while (located(now,loc)[id] or 0)<(located(before,loc)[id] or 0) do
+     if not add(id,loc,loc=="drone" and restoreTimer(id) or nil,true) then return false end
+    end
+   end
+  end
+  return sameInventory(before,now)
+ end
+ local function fail(msg)
+  local restored=rollback()
+  return false,msg..(restored and " (inventory restored)" or " (inventory rollback incomplete — inspect save/log)")
+ end
+ for _,r in ipairs(jobs) do
+  local ok,loc,timer
+  if r.source.group then ok,loc,timer=removePreferred(r.source.id,r.loc)
+  else ok,loc,timer=remove(r.source.id,r.loc) end
+  if not ok then return fail("NATIVE EQUIPMENT REMOVAL FAILED") end
+  r.removedLoc,r.removedTimer=loc,timer
+ end
+ for id,n in pairs(delta) do
+  if n<0 then for _=1,-n do
+   if not remove(id,"cargo") then return fail("NATIVE MODULE REMOVAL FAILED") end
+  end end
+ end
+ for _,r in ipairs(jobs) do
+  if not add(r.target.id,r.removedLoc,r.removedTimer,r.source.group~=nil) then return fail("NATIVE EQUIPMENT ADD FAILED") end
+ end
+ for id,n in pairs(delta) do
+  if n>0 then for _=1,n do
+   if not add(id,"cargo") then return fail("NATIVE MODULE RETURN FAILED") end
+  end end
+ end
+ local expected=copy(before.counts)
+ for id,n in pairs(consumed) do bump(expected,id,-n) end
+ for id,n in pairs(gains) do bump(expected,id,n) end
+ if not equal(expected,now.counts) then return fail("UNEXPECTED INVENTORY CHANGE") end
+ return true
+end
+
+function MODULAR.tick(ship)
+ if not pending then return end
+ local gui=Hyperspace.App.gui
+ if sessionOpen or gui.menu_pause or gui.event_pause or gui.choiceBoxOpen then return end
+ local plans=pending; pending=nil
+ local ok,success,err=pcall(applyBatch,ship,plans)
+ diagnostic(ok and success and "Weapon Interactions configuration committed" or "Weapon Interactions configuration cancelled: "..tostring(ok and err or success))
+end
+end
+
+
+-- ANCIENT ACTIVATOR (MV 5.5.1 / HS 1.23.2)
+-- customTabs is static in this build. Render a conditional seventh tab
+-- using the same native TabbedWindow matrix as the registered tabs.
+-- All artwork is loaded from the installed game or this addon's own skin.
+local AETHER={}
+do
+local KEY="ANCIENT_ACTIVATOR"
+local COST=5
+local EVENT="OUI_AENWITHE_AWAKEN"
+local WINDOW={x=326,y=82,w=601,h=478}
+-- HS 1.23.2 starts custom tabs at relative x=240, step=77, y=-7.
+-- The pre-render matrix already includes the native -7 vertical offset.
+local TAB_Y=WINDOW.y
+local TAB_X=WINDOW.x+240+3*77
+local TAB_ICON={x=TAB_X-10,y=TAB_Y,w=127,h=48}
+local TAB_HIT={x=TAB_X+25,y=TAB_Y,w=75,h=38}
+local USE={x=683,y=417,w=146,h=40}
+-- ACCEPT belongs entirely to TabbedWindow, just as on Mission Report.
+-- This hitbox only allows the native input to pass through our virtual tab.
+local ACCEPT_HIT={x=751,y=550,w=165,h=53}
+-- The native green/blue windows have the same 601x478 canvas.
+-- The aligned green panel draws first; allow the native footer to begin
+-- directly below the panel so none of the underlying blue border bleeds
+-- through. The visible native Accept flange starts at that boundary.
+local ACCEPT_CLIP={x=724,y=WINDOW.y+WINDOW.h,w=203,h=52}
+local STENCIL_SET,STENCIL_USE,STENCIL_BIT=1,2,0x40
+local stencilPushed,stencilWarning=false,false
+local activeDrawnInPre=false
+local DURATION=3.0
+local CONTENT={x=326,y=121,w=601,h=439}
+local active,baseTab=false,nil
+local animation,activationQueued=nil,false
+local tabVisible=false
+local spriteFailed=false
+local useHovered,tabHovered=false,false
+local function equipment(ship,id)
+    local ok,n=pcall(function() return ship:HasEquipment(id,true) end)
+    return ok and type(n)=="number" and n or nil
+end
+local function inNexus(ship)
+    local req=equipment(ship,"NEXUS_ACTIVATOR")
+    local ok,sector=pcall(function() return Hyperspace.App.world.starMap.currentSector.description.type end)
+    if ok and (sector=="SECRET_SYLVAN" or sector=="SECRET_HER") then return true end
+    return req==nil and not ok or (req and req>0) or false
+end
+local function available(ship)
+    if not ship then return false end
+    local n=equipment(ship,KEY)
+    if not n or n<=0 then return false end
+    local hidden=rawAugCount("HIDDEN "..KEY)
+    if hidden~=nil and hidden<=0 then return false end
+    return not inNexus(ship)
+end
+local function allowed(ship)
+    if not available(ship) then return false,"ANCIENT ACTIVATOR REQUIRED" end
+    local gui=Hyperspace.App.gui
+    if ship.bJumping or gui.dangerLocation or gui.event_pause or gui.choiceBoxOpen then
+        return false,"REQUIRES A SAFE BEACON"
+    end
+    if type(ship.fuel_count)~="number" or ship.fuel_count<COST then return false,"NOT ENOUGH FUEL" end
+    local ok,parser=pcall(function() return Hyperspace.CustomEventsParser.GetInstance() end)
+    if not ok or not parser then return false,"NATIVE EVENT UNAVAILABLE" end
+    return true
+end
+local function image(path,a)
+    local primitive=nativeIcon(path,a.w,a.h)
+    if not primitive then return false end
+    Graphics.CSurface.GL_SetColor(color(1,1,1))
+    renderIcon(primitive,a.x,a.y)
+    return true
+end
+local function drawTab(selected,mouse)
+    local p="upgradeUI/Equipment/tabButtons/"
+    -- All three user-supplied states use the same 127x48 canvas.
+    -- The active tab stays white; hover highlights the inactive tab.
+    local hover=not selected and mouse and inside(mouse.x,mouse.y,TAB_HIT)
+    local path=selected and "select_button_small.png" or (hover and "tab_small_selected.png" or "tab_small_off.png")
+    if not image(p..path,TAB_ICON) then
+        -- Compatibility fallback if the hover asset was not installed.
+        if not image(p.."tab_small_off.png",TAB_ICON) and not image(p.."select_button_small.png",TAB_ICON) then
+            frame(TAB_HIT,color(0.3,0.9,0.4),color(0.88,0.95,0.87))
+        end
+    end
+    if not image(p.."icon_oui_aether.png",TAB_ICON) then
+        center(FONT_TITLE,TAB_ICON.x+63,TAB_ICON.y+14,"!",color(0.08,0.35,0.13))
+    end
+end
+local function drawStrip(mouse)
+    -- Pixel-matched against both supplied 1:1 screenshots. The icon
+    -- anchors already coincide: the native silhouettes use different
+    -- widths from their icon canvases. Preserve each independently.
+    local base="upgradeUI/Equipment/tabButtons/"
+    local names={"upgrades","crew","equipment","oui_internal","oui_lab","oui_rep"}
+    local offsets={0,82,163,240,317,403}
+    local widths={109,127,123,123,123,123}
+    for i,name in ipairs(names) do
+        local x=WINDOW.x+offsets[i]
+        local a={x=x,y=TAB_Y,w=i==1 and 109 or 127,h=48}
+        local hit={x=x+25,y=TAB_Y,w=75,h=38}
+        local hover=mouse and inside(mouse.x,mouse.y,hit)
+        local state=hover and "select2" or "on"
+        local art={x=x,y=TAB_Y,w=widths[i],h=48}
+        if i==6 then
+            -- The native last tab has the extra end-tab width. Mirror
+            -- its installed art to point toward the selected seventh
+            -- tab, keeping its original star centered.
+            art.x=WINDOW.x+394
+            local tex=loadTexture(base.."right_end_"..state..".png")
+            local ok,drawn=pcall(function()
+                if not tex then return false end
+                local white=color(1,1,1)
+                Graphics.CSurface.GL_SetColor(white)
+                return Graphics.CSurface.GL_BlitImagePartial(tex,art.x,art.y,art.w,art.h,
+                    1,0,0,1,1,white,false)~=false
+            end)
+            if not ok or not drawn then image(base.."left_"..state..".png",art) end
+        else
+            image(base..(i==1 and "left_start_" or "left_")..state..".png",art)
+        end
+        image(base.."icon_"..name..".png",a)
+    end
+    drawTab(true,mouse)
+end
+local function drawClone(index,x,y,scale)
+    -- User-selected strip: row 11 (1-indexed), columns 1..7, followed by
+    -- the first default standing/down sprite from unique_wither_walk_down.
+    -- MV's sheet declares 16 x 13 cells, 35x35 pixels each.
+    index=math.max(0,math.min(7,index))
+    local row,col=10,index
+    if index==7 then row,col=12,0 end
+    local tex=loadTexture("people/unique_wither_base.png")
+    local side=35*scale
+    local ok,drawn=pcall(function()
+        if not tex then return false end
+        local gl=Graphics.CSurface
+        gl.GL_SetColor(color(1,1,1))
+        return gl.GL_BlitImagePartial(tex,x-side/2,y-side/2,side,side,
+            col/16,(col+1)/16,row/13,(row+1)/13,1,color(1,1,1),false)~=false
+    end)
+    if ok and drawn then return end
+    -- Never substitute the unrelated death/clone strip on another port.
+    if not spriteFailed then diagnostic("Aenwithe sprite sheet unavailable") end
+    spriteFailed=true
+    center(FONT_BOLD_COMPACT,x,y,"ANCIENT",color(0.65,0.95,0.65))
+end
+local function drawPanelBackground()
+    if not image("onboard_ui/internal_window_aether.png",WINDOW) then
+        frame(CONTENT,color(0.32,1,0.28),color(0.02,0.17,0.04))
+    end
+end
+local function drawPanelContent(ship,transition,elapsed)
+    local p=palette()
+    center(FONT_TITLE,626,135,"ANCIENT ACTIVATOR",color(0.07,0.24,0.08))
+    local capsule={x=360,y=174,w=244,h=342}
+    local details={x=615,y=174,w=278,h=342}
+    -- The same Aether nine-slice skin frames the sprite and description.
+    skinButton(capsule,true,false,p.green,p.panel,false,true)
+    skinButton(details,true,false,p.green,p.panel,false,true)
+    local index=transition and math.min(7,math.floor(elapsed/(DURATION/8))) or 0
+    drawClone(index,482,335,5)
+    if not transition then center(FONT_BOLD_COMPACT,482,473,"HIBERNATING",p.green) end
+    local lines=wrapBody("The Ancient Activator can awaken the Ancient in your cargo bay at an empty beacon.",248,FONT_BOLD_COMPACT)
+    for i,line in ipairs(lines) do left(FONT_BOLD_COMPACT,630,210+(i-1)*21,line,p.white) end
+    left(FONT_TITLE,630,340,"COST:",p.white)
+    drawPrice({scrap=0,fuel=COST,missiles=0,drones=0},704,336,p.white)
+    if not transition then
+        local ok,reason=allowed(ship)
+        local mouse=LOCALE_LAYOUT.mouse()
+        local over=inside(mouse.x,mouse.y,USE)
+        if over and not useHovered then playNativeSound(SOUND_HOVER) end
+        useHovered=over
+        skinButton(USE,ok,over,p.green,p.panel,false,true)
+        center(FONT_TITLE,USE.x+USE.w/2,USE.y+12,"USE",ok and p.white or p.muted)
+        if not ok then center(FONT_BOLD_COMPACT,754,480,reason,p.red) end
+    end
+end
+local function drawPanel(ship,transition,elapsed)
+    drawPanelBackground()
+    drawPanelContent(ship,transition,elapsed)
+end
+function AETHER.active() return active end
+function AETHER.animating() return animation~=nil end
+-- Keep the engine's actual TabbedWindow::OnRender alive. A stencil
+-- exposes only the native Accept footer instead of manufacturing a second
+-- button. The same engine-owned art, font, localization and hover are
+-- therefore used here as on Mission Report.
+local function warnStencil(err)
+    if not stencilWarning then
+        diagnostic("Ancient Activator native footer clipping unavailable: "..tostring(err))
+        stencilWarning=true
+    end
+end
+local function releaseStencil()
+    if not stencilPushed then return end
+    stencilPushed=false
+    local gl=Graphics.CSurface
+    -- Clear only our scratch bit, then restore the previous stencil mode.
+    -- The large rectangle also covers the translated pre-render origin.
+    local ok,err=pcall(function()
+        gl.GL_SetStencilMode(STENCIL_SET,0,STENCIL_BIT)
+        rect(-1280,-720,3840,2160,color(1,1,1))
+    end)
+    local popped,popErr=pcall(gl.GL_PopStencilMode)
+    if not ok then warnStencil(err) end
+    if not popped then warnStencil(popErr) end
+    gl.GL_SetColor(color(1,1,1))
+end
+local function beginNativeFooter()
+    local gl=Graphics.CSurface
+    local ok,err=pcall(function()
+        gl.GL_PushStencilMode()
+        stencilPushed=true
+        gl.GL_SetStencilMode(STENCIL_SET,0,STENCIL_BIT)
+        rect(-1280,-720,3840,2160,color(1,1,1))
+        gl.GL_SetStencilMode(STENCIL_SET,STENCIL_BIT,STENCIL_BIT)
+        rect(ACCEPT_CLIP.x,ACCEPT_CLIP.y,ACCEPT_CLIP.w,ACCEPT_CLIP.h,color(1,1,1))
+        gl.GL_SetStencilMode(STENCIL_USE,STENCIL_BIT,STENCIL_BIT)
+    end)
+    if not ok then
+        releaseStencil()
+        warnStencil(err)
+    end
+    return ok
+end
+local function drawActiveShell()
+    drawPanelBackground()
+    drawStrip(LOCALE_LAYOUT.mouse())
+    REPORT.drawTabBadge(0,true)
+end
+function AETHER.preRender(ship,tab)
+    activeDrawnInPre=false
+    tabVisible=available(ship)
+    if not tabVisible then active,baseTab,useHovered,tabHovered=false,nil,false,false; return end
+    if active and baseTab~=tab then active,baseTab,useHovered=false,nil,false end
+    local mouse=LOCALE_LAYOUT.mouse()
+    local over=inside(mouse.x,mouse.y,TAB_HIT)
+    if over and not tabHovered then playNativeSound(SOUND_HOVER) end
+    tabHovered=over
+    local gl=Graphics.CSurface
+    gl.GL_PushMatrix()
+    -- Pre-render is relative to the actual native background origin.
+    gl.GL_Translate(-WINDOW.x,-WINDOW.y,0)
+    local ok,err=pcall(function()
+        if active then
+            -- Unlike absolute post-render coordinates, this matrix is the
+            -- engine's real origin, the same for all tabs and locales.
+            -- Draw the green window and strip here before exposing the
+            -- native footer. Keep the content in the usual post-render
+            -- coordinates so its titles, prices and hitboxes do not shift.
+            drawActiveShell()
+            activeDrawnInPre=beginNativeFooter()
+        else
+            -- The seventh tab is BEHIND the native tab strip. Native art
+            -- covers the shared slope instead of our tab covering it.
+            drawTab(false,mouse)
+        end
+    end)
+    gl.GL_PopMatrix()
+    gl.GL_SetColor(color(1,1,1))
+    if not ok then
+        releaseStencil()
+        diagnostic("Ancient Activator render failed: "..tostring(err))
+        active,baseTab=false,nil
+    end
+    -- Never PREEMPT the native renderer here: doing so removes ACCEPT.
+end
+function AETHER.finishNativeRender()
+    releaseStencil()
+end
+function AETHER.drawActive(ship)
+    pcall(function() Hyperspace.Mouse.tooltip=""; Hyperspace.Mouse.tooltipTitle="" end)
+    local gl=Graphics.CSurface
+    -- Only a port without the stencil API needs the old shell overlay
+    -- fallback. On the recorded desktop menu the native origin was one
+    -- pixel left and four up from the nominal logical origin.
+    if not activeDrawnInPre then
+        local dx,dy=0,0
+        if LOCALE_LAYOUT.profile=="desktop" then dx,dy=-1,-4 end
+        gl.GL_PushMatrix()
+        gl.GL_Translate(LOCALE_LAYOUT.x+dx,LOCALE_LAYOUT.y+dy,0)
+        local ok,err=pcall(drawActiveShell)
+        gl.GL_PopMatrix()
+        if not ok then diagnostic("Ancient Activator shell failed: "..tostring(err)) end
+    end
+    -- Like Mission Report, render its content in absolute logical space.
+    -- The USE hitbox and all other content keep their v0.9.6 coordinates.
+    gl.GL_PushMatrix()
+    gl.GL_Translate(LOCALE_LAYOUT.x,LOCALE_LAYOUT.y,0)
+    local ok,err=pcall(drawPanelContent,ship,animation~=nil,animation and animation.elapsed or 0)
+    gl.GL_PopMatrix()
+    gl.GL_SetColor(color(1,1,1))
+    if not ok then
+        diagnostic("Ancient Activator render failed: "..tostring(err))
+        active,baseTab=false,nil
+    end
+end
+local function endAnimation()
+    local previous=animation
+    animation=nil
+    if previous and previous.pauseChanged then
+        pcall(function() Hyperspace.App.gui.bPaused=previous.oldPause end)
+    end
+end
+local function beginAnimation()
+    animation={elapsed=0}
+    local ok,old=pcall(function() return Hyperspace.App.gui.bPaused end)
+    if ok and type(old)=="boolean" then
+        animation.oldPause=old
+        animation.pauseChanged=pcall(function() Hyperspace.App.gui.bPaused=true end)
+    end
+end
+function AETHER.click(ship,tab,x,y,isRefund)
+    if animation then
+        -- USE confirms the activation immediately. The only enabled native
+        -- action during playback is ACCEPT, which safely closes the menu.
+        if active and not isRefund and inside(x,y,ACCEPT_HIT) then return Defines.Chain.CONTINUE end
+        return Defines.Chain.PREEMPT
+    end
+    if activationQueued then return Defines.Chain.PREEMPT end
+    if not tabVisible or not available(ship) then
+        active,baseTab=false,nil
+        return nil
+    end
+    if inside(x,y,TAB_HIT) then
+        if not isRefund then active,baseTab,useHovered=true,tab,false end
+        return Defines.Chain.PREEMPT
+    end
+    if not active then return nil end
+    if inside(x,y,USE) then
+        if not isRefund then
+            if allowed(ship) then useHovered=false; beginAnimation(); playNativeSound(SOUND_BUY)
+            else playNativeSound(SOUND_FAIL) end
+        end
+        return Defines.Chain.PREEMPT
+    end
+    if inside(x,y,ACCEPT_HIT) then
+        return isRefund and Defines.Chain.PREEMPT or Defines.Chain.CONTINUE
+    end
+    if y>=TAB_Y and y<TAB_Y+40 and x<TAB_HIT.x then
+        if not isRefund then active,baseTab,useHovered=false,nil,false end
+        return Defines.Chain.CONTINUE
+    end
+    return Defines.Chain.PREEMPT
+end
+function AETHER.guiMove(rawX,rawY)
+    if not active then
+        return animation and Defines.Chain.PREEMPT or Defines.Chain.CONTINUE
+    end
+    local m=LOCALE_LAYOUT.mouse()
+    if type(rawX)=="number" and type(rawY)=="number" then
+        m={x=rawX-LOCALE_LAYOUT.x,y=rawY-LOCALE_LAYOUT.y}
+    end
+    if inside(m.x,m.y,ACCEPT_HIT) then return Defines.Chain.CONTINUE end
+    if not animation and m.y>=TAB_Y and m.y<TAB_Y+40
+        and m.x>=WINDOW.x and m.x<TAB_HIT.x then
+        return Defines.Chain.CONTINUE
+    end
+    -- Prevent hidden systems, crew and equipment from updating their
+    -- hover state or playing their sounds underneath the virtual panel.
+    return Defines.Chain.PREEMPT
+end
+function AETHER.release()
+    local m=LOCALE_LAYOUT.mouse()
+    if animation then
+        if active and inside(m.x,m.y,ACCEPT_HIT) then return Defines.Chain.CONTINUE end
+        return Defines.Chain.PREEMPT
+    end
+    if active then
+        if not inside(m.x,m.y,ACCEPT_HIT) and not (m.y>=TAB_Y and m.y<TAB_Y+40 and m.x<TAB_HIT.x) then
+            return Defines.Chain.PREEMPT
+        end
+    end
+    return Defines.Chain.CONTINUE
+end
+function AETHER.close(accept,ship)
+    active,baseTab,tabVisible,useHovered,tabHovered=false,nil,false,false,false
+    if not accept then endAnimation(); activationQueued=false end
+    -- USE has already confirmed the choice. Keep playing any remaining
+    -- frames after the real native menu closes. HS 1.23.2 does not expose
+    -- the enclosing TabbedWindow or its Close method to Lua.
+end
+function AETHER.reset()
+    endAnimation()
+    active,baseTab,tabVisible,useHovered,tabHovered=false,nil,false,false,false
+    activationQueued=false
+    spriteFailed=false
+end
+function AETHER.drawTransition(ship)
+    if not animation or sessionOpen or Hyperspace.App.gui.menu_pause then return end
+    local gl=Graphics.CSurface
+    rect(0,0,1280,720,color(0,0,0,0.70))
+    gl.GL_PushMatrix()
+    gl.GL_Translate(LOCALE_LAYOUT.x,LOCALE_LAYOUT.y,0)
+    local ok,err=pcall(function()
+        drawPanel(ship,true,animation.elapsed)
+        drawStrip()
+    end)
+    gl.GL_PopMatrix()
+    gl.GL_SetColor(color(1,1,1))
+    if not ok then diagnostic("Aenwithe draw failed: "..tostring(err)) end
+end
+function AETHER.tick(ship)
+    local gui=Hyperspace.App.gui
+    if animation then
+        if not ship or not allowed(ship) then
+            endAnimation()
+            diagnostic("Ancient activation cancelled: quest or resources changed")
+            return false
+        end
+        local ok,fps=pcall(function() return Hyperspace.FPS.NumFrames end)
+        local dt=ok and type(fps)=="number" and fps>0 and math.min(0.05,math.max(1/120,1/fps)) or 1/60
+        animation.elapsed=math.min(DURATION,animation.elapsed+dt)
+        if animation.elapsed<DURATION or gui.menu_pause or sessionOpen then return true end
+        endAnimation()
+        activationQueued=true
+    end
+    if not activationQueued then return false end
+    -- Wait for confirmed Lab/Morph work and the native ship menu to finish.
+    -- The final dialogue is never opened over another native dialogue.
+    if LAB.busy() or MORPH.busy() or MODULAR.busy() or sessionOpen or gui.menu_pause or gui.event_pause or gui.choiceBoxOpen then return false end
+    activationQueued=false
+    if not allowed(ship) then diagnostic("Ancient activation cancelled: requirements changed"); return false end
+    -- Original MV quest bridge owns the 5-fuel cost and activation event.
+    local success,err=pcall(function()
+        Hyperspace.CustomEventsParser.GetInstance():LoadEvent(Hyperspace.App.world,EVENT,false,-1)
+    end)
+    diagnostic(success and "Aenwithe awakening dispatched" or ("Aenwithe awakening failed: "..tostring(err)))
+    return true
+end
+end
+
+
 -- Lifecycle: CONFIRM also fires when changing tabs.
 -- Do NOT clear the journal immediately. Rendering any new tab confirms
 -- that the menu is still open. If no tab rendered before the cursor layer
@@ -2662,17 +5928,23 @@ end
 -- reserved native upgrades, conversions and lab research commit on close.
 local function finishSession(accept)
     local hadChanges=next(journal)~=nil or removedArm~=nil
+    AETHER.close(accept,Hyperspace.ships.player)
     if accept then
         local ship=Hyperspace.ships.player
         commitNativeUpgrades(ship)
         commitExternalConversions(ship)
         commitAetherAchievement(ship)
         LAB.commit(ship)
+        MORPH.close(true)
+        MODULAR.close(true)
     else
         LAB.reset()
+        MORPH.close(false)
+        MODULAR.close(false)
     end
     journal={}
     renderedConversionButtons={}
+    REPORT.clearFrame()
     removedArm=nil
     currentTab=nil
     UNDO.area=nil
@@ -2688,8 +5960,12 @@ local function reset()
     finishSession()
     LOCALE_LAYOUT.profile=nil
     LOCALE_LAYOUT.logged=nil
-    LAB.reset()
+    UNDO.geometry=nil
+    MORPH.resetNative()
+    AETHER.reset()
+    REPORT.reset()
     LAB.recover(Hyperspace.ships.player)
+    MORPH.recover(Hyperspace.ships.player)
     selectedCategory="tech"
     categoryOffset=0
     recoverNativeReservations(Hyperspace.ships.player)
@@ -2701,6 +5977,9 @@ script.on_internal_event(Defines.InternalEvents.TABBED_WINDOW_CONFIRM,
         currentTab=nil
         UNDO.area=nil
         UNDO.mobileUndoSource=nil
+        REPORT.clearFrame()
+        MORPH.clearFrame()
+        MODULAR.clearFrame()
         lastHoverKey=nil
         if sessionOpen then
             closeRequested=true
@@ -2731,14 +6010,26 @@ end
 -- translated hitbox. The event remains a fallback for native dispatch.
 script.on_internal_event(Defines.InternalEvents.TABBED_WINDOW_UNDO,
     function(tab)
-        if currentTab==tab and sessionOpen and Hyperspace.ships.player then
+        if (tab==TAB_INTERNAL or tab==TAB_LAB) and currentTab==tab
+            and sessionOpen and not AETHER.active() and Hyperspace.ships.player then
             UNDO.perform(Hyperspace.ships.player,tab,"native")
         end
         return Defines.Chain.CONTINUE
     end)
 script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
-    function() end,
     function(tab)
+        LOCALE_LAYOUT.refresh()
+        local ship=Hyperspace.ships.player
+        AETHER.preRender(ship,tab)
+        -- Native Crew/Equipment, tooltips, ConfirmWindow and their
+        -- controls must draw AFTER both docks. Do not draw again in post.
+        if ship and not AETHER.active() then
+            if MORPH.isCrewTab(tab) then INTERACTION_DOCK.preRender(MORPH.draw,ship)
+            elseif MODULAR.isTab(tab) then INTERACTION_DOCK.preRender(MODULAR.draw,ship) end
+        end
+    end,
+    function(tab)
+        AETHER.finishNativeRender()
         EXT.closed=true
         local ship=Hyperspace.ships.player
         if not ship then
@@ -2755,14 +6046,29 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
         currentTab=nil
         UNDO.area=nil
         UNDO.mobileUndoSource=nil
-        if tab~=TAB_INTERNAL and tab~=TAB_LAB then
-            lastHoverKey=nil
-            return -- Native buttons/tabs retain their own sounds.
-        end
-        currentTab=tab
         -- Refresh only when drawing; clicks use the same offset as the
         -- latest visible frame, even if the language has just changed.
         LOCALE_LAYOUT.refresh()
+        REPORT.refresh()
+        if AETHER.active() then
+            AETHER.drawActive(ship)
+            currentTab=tab
+            MORPH.clearFrame()
+            MODULAR.clearFrame()
+            REPORT.clearFrame()
+            lastHoverKey=nil
+            return
+        end
+        REPORT.drawTabBadge()
+        currentTab=tab
+        if not MORPH.isCrewTab(tab) then MORPH.clearFrame() end
+        if not MODULAR.isTab(tab) then MODULAR.clearFrame() end
+        if not MORPH.isCrewTab(tab) and not MODULAR.isTab(tab) and tab~=TAB_INTERNAL and tab~=TAB_LAB and tab~=TAB_REPORT then
+            lastHoverKey=nil
+            Graphics.CSurface.GL_SetColor(color(1,1,1))
+            return -- Native buttons/tabs retain their own sounds.
+        end
+        currentTab=tab
         local layoutKey=LOCALE_LAYOUT.profile..":"..tostring(LOCALE_LAYOUT.language)
         if LOCALE_LAYOUT.logged~=layoutKey then
             LOCALE_LAYOUT.logged=layoutKey
@@ -2770,8 +6076,12 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
                 ..LOCALE_LAYOUT.x..","..LOCALE_LAYOUT.y
                 .."; native Undo="..tostring(LOCALE_LAYOUT.useNativeUndo))
         end
+        if MORPH.isCrewTab(tab) or MODULAR.isTab(tab) then
+            Graphics.CSurface.GL_SetColor(color(1,1,1))
+            return
+        end
         local mouse=LOCALE_LAYOUT.mouse()
-        local draw=tab==TAB_INTERNAL and drawInternal or LAB.draw
+        local draw=tab==TAB_INTERNAL and drawInternal or (tab==TAB_LAB and LAB.draw or REPORT.draw)
         if LOCALE_LAYOUT.x~=0 or LOCALE_LAYOUT.y~=0 then
             local gl=Graphics.CSurface
             gl.GL_PushMatrix()
@@ -2796,18 +6106,24 @@ script.on_render_event(Defines.RenderEvents.MOUSE_CONTROL,
             finishSession(true)
         end
         tabRendered=false
+        AETHER.drawTransition(Hyperspace.ships.player)
     end,
     function() end)
--- Fallback for closes with no cursor render (e.g. transitions).
--- Confirm only after two ticks without menu pause and a close notification;
--- rendering another tab cancels the wait.
+-- Some vanilla/mobile closes do not dispatch TABBED_WINDOW_CONFIRM.
+-- Two ticks without the native menu pause (and without a fresh tab render)
+-- confirm the entire session even when no notification arrived.
 script.on_internal_event(Defines.InternalEvents.ON_TICK,function()
     recoverNativeReservations(Hyperspace.ships.player)
     LAB.recover(Hyperspace.ships.player)
-    LAB.tick(Hyperspace.ships.player)
+    MORPH.recover(Hyperspace.ships.player)
+    if not AETHER.tick(Hyperspace.ships.player) then
+        if LAB.busy() then LAB.tick(Hyperspace.ships.player)
+        elseif MORPH.busy() then MORPH.tick(Hyperspace.ships.player)
+        else MODULAR.tick(Hyperspace.ships.player) end
+    end
     if not sessionOpen then return end
     if not Hyperspace.ships.player then finishSession(); return end
-    if closeRequested and not Hyperspace.App.gui.menu_pause then
+    if Hyperspace.App.gui.menu_pause==false then
         closeTicks=closeTicks+1
         if closeTicks>=2 then finishSession(true) end
     else
@@ -2820,11 +6136,24 @@ end)
 -- logical coordinate space at every screen resolution.
 local function handleMouseDown(isRefund)
     local ship=Hyperspace.ships.player
+    if AETHER.animating() and not AETHER.active() then return Defines.Chain.PREEMPT end
     if not currentTab or not ship or not sessionOpen then
         return Defines.Chain.CONTINUE
     end
     local mouse=LOCALE_LAYOUT.mouse()
     local x,y=mouse.x,mouse.y
+    local handled=AETHER.click(ship,currentTab,x,y,isRefund)
+    if handled~=nil then return handled end
+    if MORPH.isCrewTab(currentTab) then
+        MORPH.click(ship,x,y,isRefund)
+        -- The native Crew confirmation must get every press. Its private
+        -- modal flag is not exposed; never swallow a native Yes/No.
+        return Defines.Chain.CONTINUE
+    end
+    if MODULAR.isTab(currentTab) then return MODULAR.click(ship,x,y,isRefund) end
+    if currentTab==TAB_REPORT then
+        return REPORT.click(ship,x,y,isRefund)
+    end
     if UNDO.area and inside(x,y,UNDO.area) then
         if not isRefund then UNDO.perform(ship,currentTab,"mouse") end
         return Defines.Chain.PREEMPT
@@ -2912,3 +6241,41 @@ diagnostic("Loaded. Hyperspace: "..tostring(Hyperspace.version))
 -- Shared namespace for compatibility scripts loaded after this file.
 mods=mods or {}
 mods.onboard_ui=EXT.api
+
+-- Optional on older Hyperspace ports. Track native Crew Manifest navigation.
+if Defines.InternalEvents.ON_MOUSE_SCROLL then
+    script.on_internal_event(Defines.InternalEvents.ON_MOUSE_SCROLL,function(direction)
+        if AETHER.animating() or AETHER.active() then return Defines.Chain.PREEMPT end
+        if MORPH.isCrewTab(currentTab) then return MORPH.scroll(direction) end
+        return Defines.Chain.CONTINUE
+    end)
+end
+
+if Defines.InternalEvents.ON_KEY_DOWN then
+    script.on_internal_event(Defines.InternalEvents.ON_KEY_DOWN,function(key)
+        if AETHER.animating() and not AETHER.active() then return Defines.Chain.PREEMPT end
+        if AETHER.active() and key~=27 then return Defines.Chain.PREEMPT end
+        if key==27 and MORPH.isCrewTab(currentTab) then MORPH.cancelDismissGuard() end
+        return Defines.Chain.CONTINUE
+    end)
+end
+
+-- Block native GUI hover while the conditional Aether tab replaces the
+-- vanilla page. Keep global cursor movement and native Accept/tab hover.
+if Defines.InternalEvents.GUI_MOUSE_MOVE then
+    script.on_internal_event(Defines.InternalEvents.GUI_MOUSE_MOVE,AETHER.guiMove)
+end
+
+-- Prevent a hidden native control from receiving a release after a blocked click.
+if Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP then
+    script.on_internal_event(Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP,function()
+        if MODULAR.release(false) then return Defines.Chain.PREEMPT end
+        return AETHER.release()
+    end)
+end
+if Defines.InternalEvents.ON_MOUSE_R_BUTTON_UP then
+    script.on_internal_event(Defines.InternalEvents.ON_MOUSE_R_BUTTON_UP,function()
+        if MODULAR.release(true) or AETHER.active() or AETHER.animating() then return Defines.Chain.PREEMPT end
+        return Defines.Chain.CONTINUE
+    end)
+end
