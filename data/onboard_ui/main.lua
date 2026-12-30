@@ -1,4 +1,4 @@
--- Onboard UI Rework 1.0.9
+-- Onboard UI Rework 1.2.3
 -- Multiverse 5.5.1 / Hyperspace 1.23.2
 -- Hover for side-panel details. Left click purchases; right click refunds.
 -- Aether Tech, large resource icons, dependencies and global Undo.
@@ -717,7 +717,7 @@ local function inside(x, y, area)
 end
 
 local function diagnostic(value)
-    local line = "[Onboard UI 1.0.9] " .. value
+    local line = "[Onboard UI 1.2.3] " .. value
     if type(log) == "function" then log(line) else print(line) end
 end
 local function feedback(value, good)
@@ -2701,6 +2701,7 @@ local categories={
     {title="Renegades",event="STORAGE_CHECK_STATUS_MV"},
     {title="Crew",event="STORAGE_CHECK_STATUS_CREW"},
     {title="Transports",event="STORAGE_CHECK_STATUS_LOOT"},
+    {title="Extras",event="OUI_REPORT_EXTRAS"},
 }
 local SOURCE="data/events_special_storage.xml"
 local catalog=nil
@@ -2723,6 +2724,7 @@ local layouts={
     {size=4,h=146,step=151,kind="ship"},
     {size=6,h=96,step=101,kind="crew"},
     {size=4,h=146,step=151,kind="ship"},
+    {size=8,h=70,step=75,kind="extra"},
 }
 -- Reference existing MV hull graphics by their verified blueprint img
 -- stems. Enemy hulls normally live in ships_glow/ or ships_noglow/;
@@ -2898,8 +2900,11 @@ local LIST_NEXT={x=875,y=515,w=25,h=34}
 local DETAIL_PREV={x=954,y=515,w=25,h=34}
 local DETAIL_NEXT={x=1217,y=515,w=25,h=34}
 local DETAIL_AREA={x=940,y=121,w=316,h=438}
+local tabWidths={100,78,92,62,118,80}
 local function tabArea(i)
-    return {x=350+(i-1)*110,y=170,w=106,h=34}
+    local x=350
+    for j=1,i-1 do x=x+tabWidths[j]+4 end
+    return {x=x,y=170,w=tabWidths[i],h=34}
 end
 local function rowArea(i,index)
     local layout=layouts[index or selected]
@@ -2949,7 +2954,7 @@ end
 -- never interpreted, and nested "Return" choices are not report records.
 -- Parse attributes rather than assuming their order; skip comments and
 -- preserve duplicate requirement IDs (some unlock two different profiles).
-local function parseCategory(source,eventName)
+local function parseCategory(source,eventName,extra)
     local pos,start=1,nil
     while true do
         local a,b,raw=source:find("<event%s+([^<>]*)>",pos)
@@ -2972,7 +2977,12 @@ local function parseCategory(source,eventName)
             if closing=="/" then
                 eventDepth=eventDepth-1
                 if eventDepth==0 then return entries end
-            elseif not selfClosing then eventDepth=eventDepth+1 end
+            else
+                if current and eventDepth==1 and choiceDepth==1 then
+                    current.target=attributes(raw).load
+                end
+                if not selfClosing then eventDepth=eventDepth+1 end
+            end
         elseif tag=="choice" then
             if closing=="/" then
                 if choiceDepth==1 and eventDepth==1 then
@@ -2999,17 +3009,99 @@ local function parseCategory(source,eventName)
             if field then
                 local attr=attributes(raw)
                 if selfClosing then
-                    current[field]=resolveText("",attr,field=="lore")
+                    current[field]=resolveText("",attr,field=="lore" or extra)
                 else
                     local textStart,textEnd=source:find("</text%s*>",pos)
                     if not textStart then return nil,"unterminated report text: "..eventName end
-                    current[field]=resolveText(source:sub(pos,textStart-1),attr,field=="lore")
+                    current[field]=resolveText(source:sub(pos,textStart-1),attr,field=="lore" or extra)
                     pos=textEnd+1
                 end
             end
         end
     end
     return nil,"unterminated report event: "..eventName
+end
+
+-- Read only the text of the actual event chapters; choice labels (e.g.
+-- "Stop reading") are not a chapter. No event is ever executed by Extras.
+local function comicChapters(source,eventName)
+    if not eventName then return nil end
+    local pos=1
+    local start
+    while true do
+        local a,b,raw=source:find("<event%s+([^<>]*)>",pos)
+        if not a then return nil end
+        if attributes(raw).name==eventName and not raw:match("/%s*$") then start=b+1;break end
+        pos=b+1
+    end
+    pos=start
+    local events,choices,chapters=1,0,{}
+    while pos<=#source do
+        local a,b,closing,tag,raw=source:find("<(/?)([%w_:%-]+)([^<>]*)>",pos)
+        if not a then return nil end
+        pos=b+1
+        local selfClosing=raw:match("/%s*$")~=nil
+        if tag=="event" then
+            if closing=="/" then
+                events=events-1
+                if events==0 then return chapters end
+            elseif not selfClosing then events=events+1 end
+        elseif tag=="choice" then
+            if closing=="/" then choices=math.max(0,choices-1)
+            elseif not selfClosing then choices=choices+1 end
+        elseif tag=="text" and closing=="" then
+            local value=""
+            if not selfClosing then
+                local first,last=source:find("</text%s*>",pos)
+                if not first then return nil end
+                value=source:sub(pos,first-1);pos=last+1
+            end
+            if choices==events-1 then
+                local text=resolveText(value,attributes(raw),true)
+                if text~="" then chapters[#chapters+1]=text end
+            end
+        end
+    end
+end
+local function loadExtras(source)
+    local comics,comicError=parseCategory(source,"STORAGE_CHECK_COMICS",true)
+    local boons,boonError=parseCategory(source,"STORAGE_CHECK_INVENTORY",true)
+    local result={}
+    for _,entry in ipairs(comics or {}) do
+        if entry.req:match("^COMIC_") and entry.target then
+            local chapters=comicChapters(source,entry.target)
+            entry.label="Comic: "..trim((entry.label:gsub("^Read about%s+",""):gsub("^the%s+",""):gsub("%.$","")))
+            local parts={}
+            for i,chapter in ipairs(chapters or {}) do
+                parts[#parts+1]="CHAPTER "..i.."\n"..chapter
+            end
+            entry.lore=#parts>0 and table.concat(parts,"\n\n") or "Comic text unavailable."
+            entry.id="comic:"..entry.req
+            result[#result+1]=entry
+        end
+    end
+    for _,entry in ipairs(boons or {}) do
+        local isBoon=entry.req:match("^JUDGE_BOON_") or entry.req:match("_boon_active$")
+            or entry.req:match("^prof_[zer]_boon_") or entry.label:match("^Currently active %w+:")
+        if entry.req=="detergent_mode" or entry.req=="chaos_mode" then
+            -- Match the native inventory status and its exact requirement.
+            -- Display only active modes; never enable/disable them here.
+            entry.lore=entry.label
+            entry.label=entry.req=="detergent_mode" and "Detergent Mode" or "Chaos Mode"
+            entry.id="mode:"..entry.req
+            result[#result+1]=entry
+        elseif isBoon then
+            local first,body=entry.label:match("^([^\n]+)\n(.*)$")
+            first=first or entry.label
+            entry.label=trim((first:gsub("^Currently active %w+:%s*","")))
+            entry.lore=body and trim(body) or "Active judge reward."
+            entry.id="boon:"..entry.req
+            result[#result+1]=entry
+        end
+    end
+    if comicError then diagnostic("Mission Report Extras: "..comicError) end
+    if boonError then diagnostic("Mission Report Extras: "..boonError) end
+    return result,comicError and boonError or nil
 end
 
 local function loadCatalog()
@@ -3026,8 +3118,10 @@ local function loadCatalog()
     source=source:gsub("<!%-%-.-%-%->","")
     local total=0
     for i,category in ipairs(categories) do
-        local entries,err=parseCategory(source,category.event)
-        catalog[i]={entries=entries or {},error=entries==nil}
+        local entries,err
+        if category.title=="Extras" then entries,err=loadExtras(source)
+        else entries,err=parseCategory(source,category.event) end
+        catalog[i]={entries=entries or {},error=entries==nil or err~=nil}
         if err then diagnostic("Mission Report: "..err)
         else
             total=total+#entries
@@ -3111,13 +3205,52 @@ local function reputationRows(values)
     end
     return rows
 end
+local function extraInventory()
+    -- The report refreshes even on other tabs. Acquire the native map
+    -- and cargo vector once, not twice for every judge reward per frame.
+    local ok,map=pcall(function() return Hyperspace.Global:GetShipInfo(false).augList end)
+    local cargoOK,cargo=pcall(function()
+        local v=Hyperspace.App.gui.equipScreen:GetCargoHold()
+        local counts={}
+        for i=0,v:size()-1 do
+            local id=v[i]
+            if type(id)=="string" then counts[id]=(counts[id] or 0)+1 end
+        end
+        return counts
+    end)
+    return {map=ok and map or nil,cargo=cargoOK and cargo or nil}
+end
+local function extraValue(req,values,inventory)
+    local v=reportValue(req,values)
+    local ship=Hyperspace.ships.player
+    if not ship then return v end
+    -- Judge rewards and comics are normally hidden augments, while
+    -- Chaos/Merchant use variables. The physical map is authoritative.
+    local mapOK,n=pcall(function()
+        local map=inventory.map
+        if not map then return nil end
+        local hidden="HIDDEN "..req
+        return (map:has_key(req) and map[req] or 0)+(map:has_key(hidden) and map[hidden] or 0)
+    end)
+    local comic=req:match("^COMIC_")~=nil
+    if mapOK and type(n)=="number" then
+        v=math.max(v,n)
+        if comic and inventory.cargo then v=math.max(v,n+(inventory.cargo[req] or 0)) end
+        if req:match("^JUDGE_BOON_") or req:match("_boon_active$") or (comic and inventory.cargo) then return v end
+    end
+    -- Fallback for unsupported maps and future custom native req lists.
+    local ok,count=pcall(function() return ship:HasEquipment(req,true) end)
+    if ok and type(count)=="number" then v=math.max(v,count) end
+    return v
+end
 local function visibleEntries(index,values)
     loadCatalog()
     values=values or {}
     if index==1 then return reputationRows(values) end
     local rows={}
+    local inventory=categories[index].title=="Extras" and extraInventory() or nil
     for _,entry in ipairs(catalog[index].entries) do
-        local v=reportValue(entry.req,values)
+        local v=inventory and extraValue(entry.req,values,inventory) or reportValue(entry.req,values)
         if v>=entry.min and v<=entry.max then
             local seen=tonumber(Hyperspace.playerVariables[entry.readKey]) or 0
             rows[#rows+1]={entry=entry,value=v,stamp=1,unread=seen~=1}
@@ -3426,6 +3559,8 @@ local function bodyFor(row)
         return "Renegade encountered and defeated during this run."
     elseif selected==4 then
         return "Recruited during this run."
+    elseif selected==6 then
+        return "No details available."
     end
     return "Special transport raided during this run."
 end
@@ -3505,7 +3640,23 @@ function REPORT.draw(ship,mouse)
         local title=upper(cat.title)
         -- The longest category fits the original tab with compact bold
         -- text. Put its marker at the right without covering the title.
-        center(FONT_BOLD_COMPACT,a.x+a.w/2-(hasNew and 6 or 0),a.y+8,title,p.white)
+        local font=FONT_BOLD_COMPACT
+        local room=a.w-(hasNew and 18 or 6)
+        local width=textWidth(font,title)
+        local cx=a.x+a.w/2-(hasNew and 6 or 0)
+        if cat.title=="Transports" and width>room then
+            -- Retain bold even on ports where the native glyphs are wider;
+            -- fit just the label horizontally, not the button or hitbox.
+            local gl=Graphics.CSurface
+            gl.GL_PushMatrix()
+            gl.GL_Translate(cx,0,0)
+            gl.GL_Scale(room/width,1,1)
+            center(font,0,a.y+8,title,p.white)
+            gl.GL_PopMatrix()
+        else
+            if width>room then font=FONT_BODY end
+            center(font,cx,a.y+8,title,p.white)
+        end
         if hasNew then badge(a.x+a.w-9,a.y+7,false) end
         if over then hoverKey="report:category:"..i end
     end
@@ -3876,46 +4027,149 @@ local MANIFEST_PREV={x=842,y=133,w=35,h=29}
 local MANIFEST_NEXT={x=877,y=133,w=35,h=29}
 local nativePage,nativePages,nativeTotal=0,nil,nil
 local dismissGuard=nil
+-- A crew manifest is a layout, not a list of valid Morph targets.
+-- One failed identity or a stale corpse in the global factory must not
+-- invalidate the remaining portraits. Preserve slots for other live crew.
+function MORPH.chatIdentity(c)
+    local function read(fn)
+        local ok,v=pcall(fn)
+        if ok then return v end
+    end
+    local function yes(v) return v==true or v==1 end
+    if not c or read(function() return c.iShipId end)~=0
+        or yes(read(function() return c:IsDrone() end))
+        or yes(read(function() return c.bDead end))
+        or yes(read(function() return c:IsDead() end))
+        or yes(read(function() return c:OutOfGame() end))
+        or yes(read(function() return c.bOutOfGame end)) then return end
+    local race=read(function() return c.type end)
+    local species=read(function() return c.species end)
+    local blueprintRace=read(function() return c.blueprint.name end)
+    local id=read(function() return c.extend.selfId end)
+    local name=read(function() return c:GetName() end)
+    local current=read(function() return c.currentShipId end)
+    local controlled=yes(read(function() return c.bMindControlled end))
+    return {id=type(id)=="number" and id or nil,race=type(race)=="string" and race or species,
+        species=species,blueprintRace=blueprintRace,name=type(name)=="string" and name or "",
+        crew=c,talkable=type(id)=="number" and (current==0 or current==nil) and not controlled}
+end
+-- Optional port fallback: read the installed HS configuration rather
+-- than hardcoding the limits of individual Multiverse ships.
+function MORPH.chatShipCapacity(ship)
+    local ok,name=pcall(function() return ship.myBlueprint.blueprintName end)
+    if not ok or type(name)~="string" then return end
+    local success,n=pcall(function()
+        return Hyperspace.CustomShipSelect.GetInstance():GetDefinition(name).crewLimit
+    end)
+    if success and type(n)=="number" and n>=0 then return n end
+    if MORPH.chatLimits==nil then
+        local loaded,xml=pcall(function() return Hyperspace.Resources:LoadFile("data/hyperspace.xml") end)
+        MORPH.chatLimits=false
+        if loaded and type(xml)=="string" then
+            local limits={}
+            xml=xml:gsub("<!%-%-.-%-%->","")
+            for attr,body in xml:gmatch("<customShip(%s[^>]*)>(.-)</customShip>") do
+                local key=attr:match('name%s*=%s*"([^"]+)"') or attr:match("name%s*=%s*'([^']+)'")
+                local v=tonumber(body:match("<crewLimit>%s*(%d+)%s*</crewLimit>"))
+                if key then limits[key]=v or false end
+            end
+            local defaults=xml:match("<customShip%s*>(.-)</customShip>")
+            if defaults then
+                limits.default=tonumber(defaults:match("<crewLimit>%s*(%d+)%s*</crewLimit>")) or 8
+            end
+            if next(limits) then MORPH.chatLimits=limits end
+        end
+    end
+    local limits=MORPH.chatLimits
+    if limits then
+        return limits[name] or limits.default
+    end
+end
 local function nativeLayout(ship)
-    local ok,result,total,over=pcall(function()
-        local factory=Hyperspace.Global:GetCrewFactory()
-        local list=factory.crewMembers
-        local def=Hyperspace.CustomShipSelect.GetInstance():GetDefinition(ship.myBlueprint.blueprintName)
-        local capacity=def.crewLimit
-        if type(capacity)~="number" or capacity<0 then return end
+    local function read(fn)
+        local ok,v=pcall(fn)
+        if ok then return v end
+    end
+    local function collect(list)
+        local n=read(function() return list:size() end)
+        if type(n)~="number" or n<0 or n>1024 then return end
         local order,used={},0
-        for i=0,list:size()-1 do
-            local c=list[i]
-            if c.iShipId==0 and not c:IsDrone() then
-                -- Do not infer native order in exceptional states (e.g. cloning,
-                -- boarding, dismissal). The explicit selector is always usable.
-                if c.bDead or c:OutOfGame() or c.currentShipId~=0 or c.bMindControlled or not c:IsCrew() then return end
-                local ext=c.extend
-                local def=ext:GetDefinition()
-                local noSlot=ext.noSlot
-                if noSlot==nil then noSlot=def.noSlot end
-                if type(noSlot)~="boolean" then return end
-                -- NO_SLOT crew are omitted from the native Crew Manifest.
-                if not noSlot then
-                    local slots=ext:CalculateStat(Hyperspace.CrewStat.CREW_SLOTS)
-                    if type(slots)~="number" or slots<0 or slots~=slots then return end
+        for i=0,n-1 do
+            local c=read(function() return list[i] end)
+            local row=MORPH.chatIdentity(c)
+            if row then
+                local ext=read(function() return c.extend end)
+                local def=read(function() return ext:GetDefinition() end)
+                -- The native manifest tests the BOOL result of NO_SLOT.
+                -- Older ports may expose only the definition/extension.
+                local noSlot
+                local ok,_,flag=pcall(function()
+                    return ext:CalculateStat(Hyperspace.CrewStat.NO_SLOT)
+                end)
+                if ok and type(flag)=="boolean" then noSlot=flag end
+                if noSlot==nil then noSlot=read(function() return ext.noSlot end) end
+                if noSlot==nil then noSlot=read(function() return def.noSlot end) end
+                if noSlot~=true and noSlot~=1 then
+                    local slots=read(function() return ext:CalculateStat(Hyperspace.CrewStat.CREW_SLOTS) end)
+                    if type(slots)~="number" or slots<0 or slots~=slots then
+                        slots=read(function() return def.crewSlots end)
+                    end
+                    if type(slots)~="number" or slots<0 or slots~=slots then slots=1 end
                     used=used+slots
-                    -- Preserve every portrait index, including non-Morphs.
-                    local row=getMember(c)
-                    if not row then return end
+                    -- A real Morph retains the old exact-member checks.
+                    local valid,member=pcall(getMember,c)
+                    if valid and member then row.base=member.base end
                     order[#order+1]=row
                 end
             end
         end
-        -- HS GetEffectiveCrewLimit: count + floor(capacity - used), with
-        -- the native 0.001 tolerance when not over capacity. Overfull ships
-        -- may send excess crew to a separate dismissal box; don't guess.
-        if used>capacity+0.001 then return nil,nil,true end
-        return order,#order+capacity-math.floor(used+0.001)
+        return order,used
+    end
+    if not ship then return end
+    -- Global is a SWIG class, not the live singleton. Passing the class
+    -- itself to :GetCrewFactory() fails on desktop HS and quietly falls
+    -- back to ShipManager.vCrewList, whose order does not follow portrait
+    -- dragging. Read the native factory vector via the documented
+    -- singleton (or its official shortcut) on every render.
+    local factoryList=read(function()
+        return Hyperspace.Global.GetInstance():GetCrewFactory().crewMembers
     end)
-    if ok and over then return nil,nil,true end
-    if not ok or not result or not total or total<0 or total>256 then return end
-    return result,total
+    local source="CrewMemberFactory singleton"
+    if not factoryList then
+        factoryList=read(function() return Hyperspace.CrewFactory.crewMembers end)
+        source="CrewFactory shortcut"
+    end
+    -- Some older ports expose the instance directly under Global.
+    if not factoryList then
+        factoryList=read(function() return Hyperspace.Global:GetCrewFactory().crewMembers end)
+        source="legacy Global instance"
+    end
+    local shipList=read(function() return ship.vCrewList end)
+    local order,used
+    if factoryList then order,used=collect(factoryList) end
+    -- The native manifest reorders the actual CrewMemberFactory vector.
+    -- Use ShipManager only when none of the factory bindings are usable.
+    if not order or #order==0 then
+        local alt,altUsed=collect(shipList)
+        if alt then order,used=alt,altUsed; source="ShipManager compatibility fallback" end
+    end
+    if not order then return end
+    if MORPH.chatOrderSource~=source then
+        MORPH.chatOrderSource=source
+        diagnostic("Crew manifest order: "..source)
+    end
+    local capacity=MORPH.chatShipCapacity(ship)
+    if type(capacity)~="number" or capacity<0 then
+        -- If the native getter is absent altogether, don't guess a
+        -- custom ship limit. A full roster can still establish it.
+        local full=read(function() return ship:IsCrewFull() end)
+        if full==true and used>0 then capacity=math.ceil(used)
+        else return end
+    end
+    if used>capacity+0.001 then return nil,nil,true end
+    local total=#order+capacity-math.floor(used+0.001)
+    if total<0 or total>256 or total~=math.floor(total) then return end
+    return order,total
 end
 local function crewOverCapacity(ship)
     if not ship then return false end
@@ -4449,7 +4703,1069 @@ function MORPH.tick(ship)
     if sessionOpen or gui.menu_pause or gui.choiceBoxOpen or gui.event_pause then return end
     applyTransformation(ship,table.remove(pending,1))
 end
+
+function MORPH.chatBlocked(ship)
+    refreshDismissGuard(ship)
+    return dismissGuard~=nil or crewOverCapacity(ship)
 end
+function MORPH.chatCards(ship)
+    if MORPH.chatBlocked(ship) then return {} end
+    local rows,total=nativeLayout(ship)
+    if not rows then
+        if not MORPH.chatLayoutWarned then
+            MORPH.chatLayoutWarned=true
+            diagnostic("Crew conversation manifest unavailable: no reliable crew order/capacity")
+        end
+        return {}
+    end
+    MORPH.chatLayoutWarned=false
+    local pages=math.max(1,math.ceil(total/8))
+    if nativeTotal~=total then nativePage=0 end
+    nativeTotal,nativePages=total,pages
+    if pages==1 then nativePage=0 end
+    if nativePage==nil or nativePage>=pages then return {} end
+    local slots=math.min(8,total-nativePage*8)
+    local result={}
+    for slot=0,slots-1 do
+        local row=rows[nativePage*8+slot+1]
+        if row and row.talkable then
+            local a=portraitArea(slot,slots)
+            if a then
+                result[#result+1]={row=row,area={x=a.x+77,y=a.y-10,w=28,h=28}}
+            end
+        end
+    end
+    return result
+end
+-- Observe a native portrait press without swiping/dragging ourselves.
+-- Exclude the native dismiss dialog and overflow; preserve its input.
+function MORPH.chatNativePortrait(ship,x,y)
+    refreshDismissGuard(ship)
+    if dismissGuard or crewOverCapacity(ship) then return false end
+    local rows,total=nativeLayout(ship)
+    if not rows then return false end
+    local pages=math.max(1,math.ceil(total/8))
+    if nativeTotal~=total then nativePage=0 end
+    nativeTotal,nativePages=total,pages
+    if pages==1 then nativePage=0 end
+    if nativePage==nil or nativePage>=pages then return false end
+    local slots=math.min(8,total-nativePage*8)
+    for slot=0,slots-1 do
+        if rows[nativePage*8+slot+1] then
+            local a=portraitArea(slot,slots)
+            -- The native portrait (not the name/dismiss controls).
+            if a and inside(x,y,{x=a.x,y=a.y,w=a.w,h=48}) then return true end
+        end
+    end
+    return false
+end
+function MORPH.chatMember(ship,id)
+    local ok,row=pcall(function()
+        local list=ship.vCrewList
+        for i=0,list:size()-1 do
+            local r=MORPH.chatIdentity(list[i])
+            if r and r.talkable and r.id==id then return r end
+        end
+    end)
+    if ok then return row end
+end
+end
+
+-- Chat buttons live on native crew portraits; reuse the manifest layout and
+-- native page tracker. Keep the catalog strictly observational: the engine,
+-- not this UI, resolves original MV lists, unique flags, rewards and quests.
+function MORPH.initChat()
+    local registry,observed={},{}
+    local queue,pressed,hovered=nil,false,nil
+    local nativeDrag=false
+    local shownCards={}
+    -- Scope native return-event routing to conversations started here.
+    -- loc_ variables are reset by MV on jump; reset explicitly on load too.
+    local returnKey="loc_oui_chat_active"
+    local returnQuiet=nil
+    -- Native modal route confirmed in-game. Start the selected native
+    -- conversation directly: no introductory or test event. Never change
+    -- bOpen, menu_pause, engine memory or native choice selection.
+    -- Ports without native choice rendering (or which actually close the
+    -- menu) keep the original ACCEPT path.
+    local modalEnabled=not not Defines.RenderEvents.CHOICE_BOX
+    local overlayActive,choiceRendered,choiceThisFrame=false,false,false
+    local modalQuiet,modalMissTicks=0,0
+    local overlayHiddenLogged=false
+    local function clearReturn()
+        Hyperspace.playerVariables[returnKey]=0
+        returnQuiet=nil
+    end
+    local CHAT={}
+    MORPH.chat=CHAT
+    local function requirement(ship,req)
+        if not req then return 1 end
+        if req:sub(1,4)=="loc_" then
+            return tonumber(Hyperspace.playerVariables[req]) or 0
+        end
+        local ok,v=pcall(function() return ship:HasEquipment(req,true) end)
+        return ok and tonumber(v) or nil
+    end
+    local function eligible(ship,entry)
+        if not entry.req then return true end
+        local n=requirement(ship,entry.req)
+        return n~=nil and n>=(entry.min or 1) and n<=(entry.max or 2147483647)
+    end
+    local function seenKey(event) return "oui_chat_seen_"..event end
+    local function mark(event) Hyperspace.playerVariables[seenKey(event)]=1 end
+    local function seen(event) return (Hyperspace.playerVariables[seenKey(event)] or 0)>0 end
+    local function observe(event,fn)
+        if type(script.on_game_event)=="function" then
+            script.on_game_event(event,false,fn)
+        end
+    end
+    -- OUI_CHAT_RETURN is a silent event, not another dialogue. The
+    -- original native lists and every quest branch remain untouched.
+    observe("OUI_CHAT_RETURN",clearReturn)
+    -- A newly requested native Onboard menu must never inherit our scope.
+    observe("STORAGE_CHECK_BUTTON",function()
+        clearReturn()
+        if CHAT.onStorageButton then CHAT.onStorageButton() end
+    end)
+    function CHAT.nativeModal()
+        if not overlayActive then return false end
+        local gui=Hyperspace.App.gui
+        return gui.choiceBoxOpen or gui.event_pause or false
+    end
+    function CHAT.hideMenu()
+        -- Hide only the actual tab renderer, only after the engine has
+        -- drawn a native choice in this conversation. If choice rendering
+        -- stops, reveal the menu again on the very next frame.
+        local hide=overlayActive and modalEnabled and choiceRendered
+            and Hyperspace.App.gui.menu_pause and Hyperspace.App.gui.choiceBoxOpen
+        if hide and not overlayHiddenLogged then
+            overlayHiddenLogged=true
+            diagnostic("Chat modal: ship menu renderer suspended")
+        end
+        return hide
+    end
+    function CHAT.frameEnd()
+        choiceRendered=choiceThisFrame
+        choiceThisFrame=false
+    end
+    if Defines.RenderEvents.CHOICE_BOX then
+        script.on_render_event(Defines.RenderEvents.CHOICE_BOX,function(choiceBox)
+            if Hyperspace.App.gui.choiceBoxOpen then
+                if overlayActive then choiceThisFrame=true end
+            end
+            return Defines.Chain.CONTINUE
+        end,function(choiceBox) end)
+    end
+    function CHAT.update(ship)
+        if overlayActive then
+            local gui=Hyperspace.App.gui
+            if not ship or ship.bJumping then
+                overlayActive=false
+                modalEnabled=false
+                choiceRendered,choiceThisFrame=false,false
+                queue=nil
+            elseif CHAT.nativeModal() then
+                modalQuiet=0
+                -- Self-check the REAL native dialog silently. If a port
+                -- never draws its open choice box, keep the native menu
+                -- visible so ACCEPT remains accessible. Do not reload
+                -- the event: it may already have awarded effects.
+                if gui.menu_pause and gui.choiceBoxOpen
+                    and not choiceRendered and not choiceThisFrame then
+                    modalMissTicks=modalMissTicks+1
+                    if modalEnabled and modalMissTicks>=60 then
+                        modalEnabled=false
+                        diagnostic("Chat modal: native dialog not rendered; using ACCEPT for subsequent conversations")
+                    end
+                else
+                    modalMissTicks=0
+                end
+            else
+                modalQuiet=modalQuiet+1
+                modalMissTicks=0
+                if modalQuiet>=30 then
+                    diagnostic("Chat modal completed; native menu still open="..tostring(gui.menu_pause))
+                    overlayActive=false
+                    choiceRendered,choiceThisFrame=false,false
+                end
+            end
+        end
+        if returnQuiet==nil then return end
+        if not ship or ship.bJumping or (Hyperspace.playerVariables[returnKey] or 0)==0 then
+            clearReturn(); return
+        end
+        local gui=Hyperspace.App.gui
+        if gui.event_pause or gui.choiceBoxOpen then
+            returnQuiet=0
+        else
+            -- Some quest branches (e.g. accepted Ellie quests) have no
+            -- storage return at all. Give the native queue time to run,
+            -- then release the marker even when no return event occurred.
+            returnQuiet=returnQuiet+1
+            if returnQuiet>=30 then clearReturn() end
+        end
+    end
+    local function watch(group)
+        for _,entry in ipairs(group.entries) do
+            local name=entry.event
+            if not observed[name] then
+                observed[name]=true
+                observe(name,function() mark(name) end)
+            end
+        end
+        if group.fallback then
+            -- Native fallback means no currently eligible unique dialogue
+            -- remains. This also catches an older save where previous
+            -- conversations predate the UI; do not mark locked dialogues.
+            observe(group.fallback,function()
+                local ship=Hyperspace.ships.player
+                if ship then
+                    for _,entry in ipairs(group.entries) do
+                        if eligible(ship,entry) then mark(entry.event) end
+                    end
+                end
+            end)
+        end
+    end
+    local function register(group)
+        for _,race in ipairs(group.races) do registry[race]=group end
+        watch(group)
+    end
+    -- Additional addons may opt in explicitly; no guesses from race names.
+    EXT.api.registerCrewConversation=EXT.wrap(function(spec)
+        EXT.check(type(spec)=="table","conversation must be a table")
+        local g={event=EXT.id(spec.event,"conversation.event"),races=EXT.copyStrings(spec.races,"conversation.races",1,64,true),entries={}}
+        if spec.fallback then g.fallback=EXT.id(spec.fallback,"conversation.fallback") end
+        local claimed={}
+        for _,race in ipairs(g.races) do
+            EXT.check(not registry[race] and not claimed[race],"duplicate conversation race: "..race)
+            claimed[race]=true
+        end
+        for _,entry in ipairs(EXT.sequence(spec.entries,"conversation.entries",0,256)) do
+            EXT.check(type(entry)=="table","conversation entry must be a table")
+            local row={event=EXT.id(entry.event,"entry.event")}
+            if entry.req then row.req=EXT.id(entry.req,"entry.req") end
+            row.min=EXT.integer(entry.min or 1,0,2147483647,"entry.min")
+            row.max=EXT.integer(entry.max or 2147483647,row.min,2147483647,"entry.max")
+            g.entries[#g.entries+1]=row
+        end
+        register(g)
+    end)
+    -- MV 5.5.1: exact active list entries and their original requirements.
+    local catalog={
+        {event="SOCIALIZE_TULLY_LIST",races={"unique_tully"},fallback="SOCIALIZE_TULLY_NOTHING",entries={
+            {event="SOCIALIZE_TULLY_GENERIC_1"},
+            {event="SOCIALIZE_TULLY_GENERIC_2"},
+            {event="SOCIALIZE_TULLY_GENERIC_3"},
+            {event="SOCIALIZE_TULLY_GENERIC_4"},
+            {event="SOCIALIZE_TULLY_GENERIC_5"},
+            {event="SOCIALIZE_TULLY_FREDDY_1",req="LIST_CREW_FREDDY",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_FREDDY_2",req="LIST_CREW_FREDDY",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_TURZIL_1",req="unique_turzil",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_TURZIL_2",req="unique_turzil",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_ALKRAM_1",req="unique_alkram",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_DEVORAK_1",req="unique_devorak",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_HAYNES_LIST",races={"unique_haynes"},fallback="SOCIALIZE_HAYNES_NOTHING",entries={
+            {event="SOCIALIZE_HAYNES_GENERIC_1"},
+            {event="SOCIALIZE_HAYNES_GENERIC_2"},
+            {event="SOCIALIZE_HAYNES_GENERIC_3"},
+            {event="SOCIALIZE_HAYNES_GENERIC_4"},
+            {event="SOCIALIZE_HAYNES_GENERIC_5"},
+            {event="SOCIALIZE_HAYNES_GENERIC_6"},
+            {event="SOCIALIZE_HAYNES_GENERIC_7"},
+            {event="SOCIALIZE_HAYNES_GENERIC_8"},
+            {event="SOCIALIZE_HAYNES_GENERIC_9"},
+            {event="SOCIALIZE_HAYNES_GENERIC_10"},
+            {event="SOCIALIZE_HAYNES_FREDDY_1",req="LIST_CREW_FREDDY",min=1,max=2147483647},
+            {event="SOCIALIZE_HAYNES_FREDDY_2",req="LIST_CREW_FREDDY",min=1,max=2147483647},
+            {event="SOCIALIZE_HAYNES_KAZ_1",req="unique_kaz",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_JERRY_LIST",races={"unique_jerry","unique_jerry_gun","unique_jerry_pony","unique_jerry_pony_crystal"},fallback="SOCIALIZE_JERRY_NOTHING",entries={
+            {event="SOCIALIZE_JERRY_GENERIC_1"},
+            {event="SOCIALIZE_JERRY_GENERIC_2"},
+            {event="SOCIALIZE_JERRY_GENERIC_3"},
+            {event="SOCIALIZE_JERRY_GENERIC_4"},
+            {event="SOCIALIZE_JERRY_GENERIC_5"},
+            {event="SOCIALIZE_JERRY_GENERIC_6"},
+            {event="SOCIALIZE_JERRY_GENERIC_7"},
+            {event="SOCIALIZE_JERRY_TUCO_1",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_JERRY_IRWIN_1",req="unique_irwin",min=1,max=2147483647},
+            {event="SOCIALIZE_JERRY_NIGHTS_1",req="unique_nights",min=1,max=2147483647},
+            {event="SOCIALIZE_A55_JERRY_1",req="LIST_A55",min=1,max=2147483647},
+            {event="SOCIALIZE_GUNTPUT_JERRY_1",req="unique_guntput",min=1,max=2147483647},
+            {event="SOCIALIZE_ELLIE_JERRY_1",req="LIST_CREW_ELLIE_COSTUME",min=1,max=2147483647},
+            {event="SOCIALIZE_STEPHAN_JERRY_1",req="unique_ellie_stephan",min=1,max=2147483647},
+            {event="SOCIALIZE_OOJ_JERRY_1",req="unique_ooj",min=1,max=2147483647},
+            {event="SOCIALIZE_TONY_JERRY_1",req="unique_tonysr",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_JERRY_1",req="unique_ivar",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_ELLIE_LIST",races={"unique_ellie","unique_ellie_lvl2","unique_ellie_lvl3","unique_ellie_lvl4","unique_ellie_lvl5","unique_ellie_lvl6"},fallback="SOCIALIZE_ELLIE_NOTHING",entries={
+            {event="SOCIALIZE_ELLIE_GENERIC_1"},
+            {event="SOCIALIZE_ELLIE_GENERIC_2"},
+            {event="SOCIALIZE_ELLIE_GENERIC_3"},
+            {event="SOCIALIZE_ELLIE_GENERIC_4"},
+            {event="SOCIALIZE_ELLIE_GENERIC_5"},
+            {event="SOCIALIZE_ALKALI_ELLIE_1",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_ELLIE_JERRY_1",req="LIST_CREW_JERRY",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_STEPHAN_LIST",races={"unique_ellie_stephan"},fallback="SOCIALIZE_STEPHAN_NOTHING",entries={
+            {event="SOCIALIZE_STEPHAN_GENERIC_1"},
+            {event="SOCIALIZE_STEPHAN_GENERIC_2"},
+            {event="SOCIALIZE_STEPHAN_GENERIC_3"},
+            {event="SOCIALIZE_STEPHAN_GENERIC_4"},
+            {event="SOCIALIZE_STEPHAN_GENERIC_5"},
+            {event="SOCIALIZE_STEPHAN_JERRY_1",req="LIST_CREW_JERRY",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_TURZIL_LIST",races={"unique_turzil"},fallback="SOCIALIZE_TURZIL_NOTHING",entries={
+            {event="SOCIALIZE_TURZIL_GENERIC_1"},
+            {event="SOCIALIZE_TURZIL_GENERIC_2"},
+            {event="SOCIALIZE_TURZIL_GENERIC_3"},
+            {event="SOCIALIZE_TURZIL_GENERIC_4"},
+            {event="SOCIALIZE_TURZIL_GENERIC_5"},
+            {event="SOCIALIZE_TURZIL_GENERIC_6"},
+            {event="SOCIALIZE_TULLY_TURZIL_1",req="unique_tully",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_TURZIL_2",req="unique_tully",min=1,max=2147483647},
+            {event="SOCIALIZE_TYRDEO_TURZIL_1",req="unique_tyrdeo",min=1,max=2147483647},
+            {event="SOCIALIZE_RUWEN_TURZIL_1",req="unique_ruwen",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_TURZIL_1",req="unique_tyerel",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_TURZIL_1",req="unique_mayeb",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_ANURAK_LIST",races={"unique_anurak"},fallback="SOCIALIZE_ANURAK_NOTHING",entries={
+            {event="SOCIALIZE_ANURAK_GENERIC_1"},
+            {event="SOCIALIZE_ANURAK_GENERIC_2"},
+            {event="SOCIALIZE_ANURAK_GENERIC_3"},
+            {event="SOCIALIZE_ANURAK_GENERIC_4"},
+            {event="SOCIALIZE_ANURAK_DEVORAK_1",req="unique_devorak",min=1,max=2147483647},
+            {event="SOCIALIZE_ANURAK_DEVORAK_2",req="unique_devorak",min=1,max=2147483647},
+            {event="SOCIALIZE_OBYN_ANURAK_1",req="unique_obyn",min=1,max=2147483647},
+            {event="SOCIALIZE_OBYN_ANURAK_2",req="ANURAK_OBYN_NOSYLVAN",min=1,max=2147483647},
+            {event="SOCIALIZE_SYLVAN_TRIO_1",req="SYLVAN_TRIO",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_ANURAK_1",req="unique_ivar",min=1,max=2147483647},
+            {event="SOCIALIZE_ANURAK_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_DEVORAK_LIST",races={"unique_devorak"},fallback="SOCIALIZE_DEVORAK_NOTHING",entries={
+            {event="SOCIALIZE_DEVORAK_GENERIC_1"},
+            {event="SOCIALIZE_DEVORAK_GENERIC_2"},
+            {event="SOCIALIZE_DEVORAK_GENERIC_3"},
+            {event="SOCIALIZE_DEVORAK_GENERIC_4"},
+            {event="SOCIALIZE_DEVORAK_GENERIC_5"},
+            {event="SOCIALIZE_ANURAK_DEVORAK_1",req="unique_anurak",min=1,max=2147483647},
+            {event="SOCIALIZE_ANURAK_DEVORAK_2",req="unique_anurak",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_DEVORAK_1",req="unique_tully",min=1,max=2147483647},
+            {event="SOCIALIZE_DESSIUS_DEVORAK_1",req="unique_dessius",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_MAFAN_LIST",races={"unique_mafan"},fallback="SOCIALIZE_MAFAN_NOTHING",entries={
+            {event="SOCIALIZE_MAFAN_GENERIC_1"},
+            {event="SOCIALIZE_MAFAN_GENERIC_2"},
+            {event="SOCIALIZE_MAFAN_GENERIC_3"},
+            {event="SOCIALIZE_MAFAN_GENERIC_4"},
+            {event="SOCIALIZE_MAFAN_GENERIC_5"},
+            {event="SOCIALIZE_ANURAK_MAFAN_1",req="unique_anurak",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_MAFAN_1",req="unique_mayeb",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_MAFAN_1",req="unique_tyerel",min=1,max=2147483647},
+            {event="SOCIALIZE_SYMBIOTE_MAFAN_1",req="unique_symbiote",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_MAFAN_1",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_KAZ_MAFAN_1",req="unique_kaz",min=1,max=2147483647},
+            {event="SOCIALIZE_ARIADNE_MAFAN_1",req="unique_ariadne",min=1,max=2147483647},
+            {event="SOCIALIZE_FREDDY_MAFAN_1",req="unique_freddy",min=1,max=2147483647},
+            {event="SOCIALIZE_BREACH_TRIO",req="BREACH_TRIO",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_FREDDY_LIST",races={"unique_freddy","unique_freddy_sombrero","unique_freddy_jester","unique_freddy_fedora","unique_freddy_twohats"},fallback="SOCIALIZE_FREDDY_NOTHING",entries={
+            {event="SOCIALIZE_FREDDY_GENERIC_1"},
+            {event="SOCIALIZE_FREDDY_GENERIC_2"},
+            {event="SOCIALIZE_FREDDY_GENERIC_3"},
+            {event="SOCIALIZE_FREDDY_GENERIC_4"},
+            {event="SOCIALIZE_FREDDY_GENERIC_5"},
+            {event="SOCIALIZE_FREDDY_GENERIC_6"},
+            {event="SOCIALIZE_FREDDY_GENERIC_HAT",req="unique_freddy",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_FREDDY_1",req="unique_tully",min=1,max=2147483647},
+            {event="SOCIALIZE_TULLY_FREDDY_2",req="unique_tully",min=1,max=2147483647},
+            {event="SOCIALIZE_HAYNES_FREDDY_1",req="unique_haynes",min=1,max=2147483647},
+            {event="SOCIALIZE_HAYNES_FREDDY_2",req="unique_haynes",min=1,max=2147483647},
+            {event="SOCIALIZE_FREDDY_KAZ_1",req="unique_kaz",min=1,max=2147483647},
+            {event="SOCIALIZE_FREDDY_KAZ_2",req="unique_kaz",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_FREDDY_1",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_FREDDY_1",req="unique_tyerel",min=1,max=2147483647},
+            {event="SOCIALIZE_FREDDY_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_KAZ_LIST",races={"unique_kaz"},fallback="SOCIALIZE_KAZ_NOTHING",entries={
+            {event="SOCIALIZE_KAZ_GENERIC_1"},
+            {event="SOCIALIZE_KAZ_GENERIC_2"},
+            {event="SOCIALIZE_KAZ_GENERIC_3"},
+            {event="SOCIALIZE_KAZ_GENERIC_4"},
+            {event="SOCIALIZE_KAZ_GENERIC_5"},
+            {event="SOCIALIZE_KAZ_GENERIC_6"},
+            {event="SOCIALIZE_KAZ_GENERIC_7"},
+            {event="SOCIALIZE_HAYNES_KAZ_1",req="unique_haynes",min=1,max=2147483647},
+            {event="SOCIALIZE_FREDDY_KAZ_1",req="LIST_CREW_FREDDY",min=1,max=2147483647},
+            {event="SOCIALIZE_FREDDY_KAZ_2",req="LIST_CREW_FREDDY",min=1,max=2147483647},
+            {event="SOCIALIZE_KAZ_CLONEBAY_1",req="clonebay",min=1,max=2147483647},
+            {event="SOCIALIZE_KAZ_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+            {event="SOCIALIZE_ARIADNE_KAZ_1",req="unique_ariadne",min=1,max=2147483647},
+            {event="SOCIALIZE_BREACH_TRIO",req="BREACH_TRIO",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_TUCO_LIST",races={"unique_tuco"},fallback="SOCIALIZE_TUCO_NOTHING",entries={
+            {event="SOCIALIZE_TUCO_GENERIC_1"},
+            {event="SOCIALIZE_TUCO_GENERIC_2"},
+            {event="SOCIALIZE_TUCO_GENERIC_3"},
+            {event="SOCIALIZE_TUCO_GENERIC_4"},
+            {event="SOCIALIZE_TUCO_GENERIC_5"},
+            {event="SOCIALIZE_TUCO_NIGHTS_1",req="unique_nights",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_NIGHTS_2",req="unique_nights",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_NIGHTS_3",req="unique_nights",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_ARIADNE_1",req="unique_ariadne",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_ARIADNE_2",req="unique_ariadne",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_GUNTPUT_1",req="unique_guntput",min=1,max=2147483647},
+            {event="SOCIALIZE_OBYN_TUCO_1",req="unique_obyn",min=1,max=2147483647},
+            {event="SOCIALIZE_JERRY_TUCO_1",req="LIST_CREW_JERRY",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_TUCO_1",req="unique_tyerel",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_ARIADNE_LIST",races={"unique_ariadne"},fallback="SOCIALIZE_ARIADNE_NOTHING",entries={
+            {event="SOCIALIZE_ARIADNE_GENERIC_1"},
+            {event="SOCIALIZE_ARIADNE_GENERIC_2"},
+            {event="SOCIALIZE_ARIADNE_GENERIC_3"},
+            {event="SOCIALIZE_ARIADNE_GENERIC_4"},
+            {event="SOCIALIZE_ARIADNE_GENERIC_5"},
+            {event="SOCIALIZE_ARIADNE_GENERIC_6"},
+            {event="SOCIALIZE_ALKALI_ARIADNE_1",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_ARIADNE_1",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_ARIADNE_2",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_DIANESH_ARIADNE_1",req="unique_dianesh",min=1,max=2147483647},
+            {event="SOCIALIZE_ARIADNE_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+            {event="SOCIALIZE_ARIADNE_KAZ_1",req="unique_kaz",min=1,max=2147483647},
+            {event="SOCIALIZE_BREACH_TRIO",req="BREACH_TRIO",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_VORTIGON_LIST",races={"unique_vortigon"},fallback="SOCIALIZE_VORTIGON_NOTHING",entries={
+        }},
+        {event="SOCIALIZE_SYMBIOTE_LIST",races={"unique_symbiote"},fallback="SOCIALIZE_SYMBIOTE_NOTHING",entries={
+            {event="SOCIALIZE_SYMBIOTE_GENERIC_1"},
+            {event="SOCIALIZE_SYMBIOTE_GENERIC_2"},
+            {event="SOCIALIZE_SYMBIOTE_GENERIC_3"},
+            {event="SOCIALIZE_SYMBIOTE_GENERIC_4"},
+            {event="SOCIALIZE_SYMBIOTE_GENERIC_5"},
+            {event="SOCIALIZE_SYMBIOTE_BILLY_1",req="unique_billy",min=1,max=2147483647},
+            {event="SOCIALIZE_SYMBIOTE_TONY_1",req="unique_tonysr",min=1,max=2147483647},
+            {event="SOCIALIZE_SYMBIOTE_TONY_2",req="unique_tonysr",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_SYMBIOTE_1",req="unique_mayeb",min=1,max=2147483647},
+            {event="SOCIALIZE_SYMBIOTE_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_RUWEN_LIST",races={"unique_ruwen"},fallback="SOCIALIZE_RUWEN_NOTHING",entries={
+            {event="SOCIALIZE_RUWEN_GENERIC_1"},
+            {event="SOCIALIZE_RUWEN_GENERIC_2"},
+            {event="SOCIALIZE_RUWEN_GENERIC_3"},
+            {event="SOCIALIZE_RUWEN_GENERIC_4"},
+            {event="SOCIALIZE_RUWEN_GENERIC_5"},
+            {event="SOCIALIZE_RUWEN_TURZIL_1",req="unique_turzil",min=1,max=2147483647},
+            {event="SOCIALIZE_RUWEN_DIANESH_1",req="unique_dianesh",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_RUWEN_1",req="unique_tyerel",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_DIANESH_LIST",races={"unique_dianesh"},fallback="SOCIALIZE_DIANESH_NOTHING",entries={
+            {event="SOCIALIZE_DIANESH_GENERIC_1"},
+            {event="SOCIALIZE_DIANESH_GENERIC_2"},
+            {event="SOCIALIZE_DIANESH_GENERIC_3"},
+            {event="SOCIALIZE_DIANESH_GENERIC_4"},
+            {event="SOCIALIZE_DIANESH_GENERIC_5"},
+            {event="SOCIALIZE_DIANESH_ARIADNE_1",req="unique_ariadne",min=1,max=2147483647},
+            {event="SOCIALIZE_DIANESH_SLOCKNOG_1",req="unique_slocknog",min=1,max=2147483647},
+            {event="SOCIALIZE_DIANESH_MISSILE_1",req="MISSILES_ROCK",min=1,max=2147483647},
+            {event="SOCIALIZE_RUWEN_DIANESH_1",req="unique_ruwen",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_NIGHTS_LIST",races={"unique_nights"},fallback="SOCIALIZE_NIGHTS_NOTHING",entries={
+            {event="SOCIALIZE_NIGHTS_GENERIC_1"},
+            {event="SOCIALIZE_NIGHTS_GENERIC_2"},
+            {event="SOCIALIZE_NIGHTS_GENERIC_3"},
+            {event="SOCIALIZE_NIGHTS_GENERIC_4"},
+            {event="SOCIALIZE_NIGHTS_GENERIC_5"},
+            {event="SOCIALIZE_NIGHTS_GENERIC_6"},
+            {event="SOCIALIZE_TUCO_NIGHTS_1",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_NIGHTS_2",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_NIGHTS_3",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_JERRY_NIGHTS_1",req="unique_jerry",min=1,max=2147483647},
+            {event="SOCIALIZE_GUNTPUT_NIGHTS_1",req="unique_guntput",min=1,max=2147483647},
+            {event="SOCIALIZE_NIGHTS_ALKALI_1",req="unique_alkali",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_SLOCKNOG_LIST",races={"unique_slocknog"},fallback="SOCIALIZE_SLOCKNOG_NOTHING",entries={
+            {event="SOCIALIZE_SLOCKNOG_INSULT_1",req="loc_slocknog_insult",min=1,max=2147483647},
+            {event="SOCIALIZE_SLOCKNOG_GENERIC_1",req="loc_slocknog_insult",min=0,max=0},
+            {event="SOCIALIZE_SLOCKNOG_GENERIC_2",req="loc_slocknog_insult",min=0,max=0},
+            {event="SOCIALIZE_SLOCKNOG_GENERIC_3",req="loc_slocknog_insult",min=0,max=0},
+            {event="SOCIALIZE_SLOCKNOG_GENERIC_4",req="loc_slocknog_insult",min=0,max=0},
+            {event="SOCIALIZE_SLOCKNOG_GENERIC_5",req="loc_slocknog_insult",min=0,max=0},
+            {event="SOCIALIZE_SLOCKNOG_GENERIC_6",req="loc_slocknog_insult",min=0,max=0},
+            {event="SOCIALIZE_SLOCKNOG_GENERIC_7",req="loc_slocknog_insult",min=0,max=0},
+            {event="SOCIALIZE_SYLVAN_SLOCKNOG_1",req="unique_sylvan",min=1,max=2147483647},
+            {event="SOCIALIZE_DIANESH_SLOCKNOG_1",req="unique_dianesh",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_IRWIN_LIST",races={"unique_irwin"},fallback="SOCIALIZE_IRWIN_NOTHING",entries={
+            {event="SOCIALIZE_IRWIN_GENERIC_1"},
+            {event="SOCIALIZE_IRWIN_GENERIC_2"},
+            {event="SOCIALIZE_IRWIN_GENERIC_3"},
+            {event="SOCIALIZE_IRWIN_GENERIC_4"},
+            {event="SOCIALIZE_IRWIN_GENERIC_5"},
+            {event="SOCIALIZE_IRWIN_GENERIC_6"},
+            {event="SOCIALIZE_IRWIN_GENERIC_7"},
+            {event="SOCIALIZE_IRWIN_ALKALI_1",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_IRWIN_SYLVAN_1",req="unique_sylvan",min=1,max=2147483647},
+            {event="SOCIALIZE_IRWIN_SYLVAN_2",req="unique_sylvan",min=1,max=2147483647},
+            {event="SOCIALIZE_IRWIN_SYLVAN_3",req="unique_sylvan",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_BILLY_LIST",races={"unique_billy"},fallback="SOCIALIZE_BILLY_NOTHING",entries={
+            {event="SOCIALIZE_BILLY_GENERIC_1"},
+            {event="SOCIALIZE_BILLY_GENERIC_2"},
+            {event="SOCIALIZE_BILLY_GENERIC_3"},
+            {event="SOCIALIZE_BILLY_GENERIC_4"},
+            {event="SOCIALIZE_BILLY_GENERIC_5"},
+            {event="SOCIALIZE_METYUNT_BILLY_1",req="unique_metyunt",min=1,max=2147483647},
+            {event="SOCIALIZE_METYUNT_BILLY_2",req="unique_metyunt",min=1,max=2147483647},
+            {event="SOCIALIZE_METYUNT_BILLY_3",req="unique_metyunt",min=1,max=2147483647},
+            {event="SOCIALIZE_GUNTPUT_BILLY_1",req="unique_guntput",min=1,max=2147483647},
+            {event="SOCIALIZE_TONY_BILLY_1",req="unique_tonysr",min=1,max=2147483647},
+            {event="SOCIALIZE_SYMBIOTE_BILLY_1",req="unique_symbiote",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_SYLVAN_LIST",races={"unique_sylvan"},fallback="SOCIALIZE_SYLVAN_NOTHING",entries={
+            {event="SOCIALIZE_SYLVAN_GENERIC_1"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_2"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_3"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_4"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_5"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_6"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_7"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_8"},
+            {event="SOCIALIZE_SYLVAN_GENERIC_9"},
+            {event="SOCIALIZE_SYLVAN_SLOCKNOG_1",req="unique_slocknog",min=1,max=2147483647},
+            {event="SOCIALIZE_SYLVAN_DYLAN_1",req="dylan",min=1,max=2147483647},
+            {event="SOCIALIZE_SYLVAN_TRIO_1",req="SYLVAN_TRIO",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_DESSIUS_LIST",races={"unique_dessius"},fallback="SOCIALIZE_DESSIUS_NOTHING",entries={
+            {event="SOCIALIZE_DESSIUS_GENERIC_1"},
+            {event="SOCIALIZE_DESSIUS_GENERIC_2"},
+            {event="SOCIALIZE_DESSIUS_GENERIC_3"},
+            {event="SOCIALIZE_DESSIUS_GENERIC_4"},
+            {event="SOCIALIZE_DESSIUS_GENERIC_5"},
+            {event="SOCIALIZE_DESSIUS_DEVORAK_1",req="unique_devorak",min=1,max=2147483647},
+            {event="SOCIALIZE_DESSIUS_EATER_1",req="unique_eater",min=1,max=2147483647},
+            {event="SOCIALIZE_DESSIUS_TONY_1",req="unique_tonysr",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_ANOINTED_LIST",races={"unique_anointed"},fallback="SOCIALIZE_ANOINTED_NOTHING",entries={
+            {event="SOCIALIZE_ANOINTED_GENERIC_1"},
+        }},
+        {event="SOCIALIZE_EATER_LIST",races={"unique_eater"},fallback="SOCIALIZE_EATER_NOTHING",entries={
+            {event="SOCIALIZE_EATER_GENERIC_1",req="SOCIALIZE_BEACON_REQS",min=1,max=2147483647},
+            {event="SOCIALIZE_EATER_GENERIC_2",req="SOCIALIZE_BEACON_REQS",min=1,max=2147483647},
+            {event="SOCIALIZE_EATER_GENERIC_3",req="SOCIALIZE_BEACON_REQS",min=1,max=2147483647},
+            {event="SOCIALIZE_EATER_GENERIC_4",req="SOCIALIZE_BEACON_REQS",min=1,max=2147483647},
+            {event="SOCIALIZE_EATER_GENERIC_5",req="SOCIALIZE_BEACON_REQS",min=1,max=2147483647},
+            {event="SOCIALIZE_EATER_GENERIC_6",req="SOCIALIZE_BEACON_REQS",min=1,max=2147483647},
+            {event="SOCIALIZE_EATER_NO_SOLUTION",req="SOCIALIZE_BEACON_REQS",min=0,max=0},
+            {event="SOCIALIZE_DESSIUS_EATER_1",req="unique_dessius",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_MAYEB_LIST",races={"unique_mayeb"},fallback="SOCIALIZE_MAYEB_NOTHING",entries={
+            {event="SOCIALIZE_MAYEB_GENERIC_1"},
+            {event="SOCIALIZE_MAYEB_GENERIC_2"},
+            {event="SOCIALIZE_MAYEB_GENERIC_3"},
+            {event="SOCIALIZE_MAYEB_GENERIC_4"},
+            {event="SOCIALIZE_MAYEB_GENERIC_5"},
+            {event="SOCIALIZE_MAYEB_GENERIC_6"},
+            {event="SOCIALIZE_MAYEB_TYEREL_1",req="unique_tyerel",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_TYRDEO_1",req="unique_tyrdeo",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_SYMBIOTE_1",req="unique_symbiote",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_MAYEB_1",req="unique_ivar",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_MAYEB_2",req="unique_ivar",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_TURZIL_1",req="unique_turzil",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_IVAR_LIST",races={"unique_ivar"},fallback="SOCIALIZE_IVAR_NOTHING",entries={
+            {event="SOCIALIZE_IVAR_GENERIC_1",req="COUNT_ALL_CREW",min=2,max=2147483647},
+            {event="SOCIALIZE_IVAR_GENERIC_2"},
+            {event="SOCIALIZE_IVAR_GENERIC_3",req="COUNT_ALL_CREW",min=2,max=2147483647},
+            {event="SOCIALIZE_IVAR_NO_CREW",req="COUNT_ALL_CREW",min=1,max=1},
+            {event="SOCIALIZE_IVAR_GENERIC_4"},
+            {event="SOCIALIZE_IVAR_GENERIC_5"},
+            {event="SOCIALIZE_IVAR_MAYEB_1",req="unique_mayeb",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_MAYEB_2",req="unique_mayeb",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_TYEREL_1",req="unique_tyerel",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_ALKALI_1",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_ALKALI_2",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_JERRY_1",req="LIST_CREW_JERRY",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_ANURAK_1",req="unique_anurak",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_TYRDEO_1",req="unique_tyrdeo",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_TYEREL_LIST",races={"unique_tyerel"},fallback="SOCIALIZE_TYEREL_NOTHING",entries={
+            {event="SOCIALIZE_TYEREL_GENERIC_1"},
+            {event="SOCIALIZE_TYEREL_GENERIC_2"},
+            {event="SOCIALIZE_TYEREL_GENERIC_3"},
+            {event="SOCIALIZE_TYEREL_GENERIC_4"},
+            {event="SOCIALIZE_TYEREL_FREDDY_1",req="unique_freddy",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_RUWEN_1",req="unique_ruwen",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_TURZIL_1",req="unique_turzil",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_TYEREL_1",req="unique_ivar",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_TYEREL_1",req="unique_mayeb",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_TUCO_1",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_TYEREL_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_ALKALI_LIST",races={"unique_alkali"},fallback="SOCIALIZE_ALKALI_NOTHING",entries={
+            {event="SOCIALIZE_ALKALI_GENERIC_1"},
+            {event="SOCIALIZE_ALKALI_GENERIC_2"},
+            {event="SOCIALIZE_ALKALI_GENERIC_3"},
+            {event="SOCIALIZE_ALKALI_GENERIC_4"},
+            {event="SOCIALIZE_ALKALI_GENERIC_5"},
+            {event="SOCIALIZE_ALKALI_OOJ_1",req="unique_ooj",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_OOJ_2",req="unique_ooj",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_FREDDY_1",req="LIST_CREW_FREDDY",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_ARIADNE_1",req="unique_ariadne",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_ELLIE_1",req="LIST_CREW_ELLIE_COSTUME",min=1,max=2147483647},
+            {event="SOCIALIZE_IRWIN_ALKALI_1",req="unique_irwin",min=1,max=2147483647},
+            {event="SOCIALIZE_NIGHTS_ALKALI_1",req="unique_nights",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_ALKALI_1",req="unique_ivar",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_ALKALI_2",req="unique_ivar",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_MAFAN_1",req="unique_mafan",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_TYRDEO_LIST",races={"unique_tyrdeo"},fallback="SOCIALIZE_TYRDEO_NOTHING",entries={
+            {event="SOCIALIZE_TYRDEO_GENERIC_1"},
+            {event="SOCIALIZE_TYRDEO_GENERIC_2"},
+            {event="SOCIALIZE_TYRDEO_GENERIC_3"},
+            {event="SOCIALIZE_TYRDEO_GENERIC_4"},
+            {event="SOCIALIZE_TYRDEO_GENERIC_5"},
+            {event="SOCIALIZE_TYRDEO_TURZIL_1",req="unique_turzil",min=1,max=2147483647},
+            {event="SOCIALIZE_TYRDEO_OOJ_WEALSEY_1",req="OOJ_AND_BIRD",min=1,max=2147483647},
+            {event="SOCIALIZE_MAYEB_TYRDEO_1",req="unique_mayeb",min=1,max=2147483647},
+            {event="SOCIALIZE_IVAR_TYRDEO_1",req="unique_ivar",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_ALKRAM_LIST",races={"unique_alkram"},fallback="SOCIALIZE_ALKRAM_NOTHING",entries={
+            {event="SOCIALIZE_ALKRAM_GENERIC_1"},
+            {event="SOCIALIZE_ALKRAM_GENERIC_2"},
+            {event="SOCIALIZE_ALKRAM_GENERIC_3"},
+            {event="SOCIALIZE_ALKRAM_GENERIC_4"},
+            {event="SOCIALIZE_ALKRAM_GENERIC_5"},
+            {event="SOCIALIZE_ALKRAM_GENERIC_6"},
+            {event="SOCIALIZE_TULLY_ALKRAM_1",req="unique_tully",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKRAM_ARIADNE_1",req="unique_ariadne",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_TONY_LIST",races={"unique_tonysr"},fallback="SOCIALIZE_TONY_NOTHING",entries={
+            {event="SOCIALIZE_TONY_GENERIC_1"},
+            {event="SOCIALIZE_TONY_GENERIC_2"},
+            {event="SOCIALIZE_TONY_GENERIC_3"},
+            {event="SOCIALIZE_TONY_GENERIC_4"},
+            {event="SOCIALIZE_TONY_GENERIC_5"},
+            {event="SOCIALIZE_TONY_GENERIC_6"},
+            {event="SOCIALIZE_DESSIUS_TONY_1",req="unique_dessius",min=1,max=2147483647},
+            {event="SOCIALIZE_TONY_BILLY_1",req="LIST_VARIANT_BILLY",min=1,max=2147483647},
+            {event="SOCIALIZE_TONY_JERRY_1",req="unique_jerry",min=1,max=2147483647},
+            {event="SOCIALIZE_SYMBIOTE_TONY_1",req="unique_symbiote",min=1,max=2147483647},
+            {event="SOCIALIZE_SYMBIOTE_TONY_2",req="unique_symbiote",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_OOJ_LIST",races={"unique_ooj"},fallback="SOCIALIZE_OOJ_NOTHING",entries={
+            {event="SOCIALIZE_OOJ_GENERIC_1"},
+            {event="SOCIALIZE_OOJ_GENERIC_2"},
+            {event="SOCIALIZE_OOJ_GENERIC_3"},
+            {event="SOCIALIZE_OOJ_GENERIC_4"},
+            {event="SOCIALIZE_OOJ_GENERIC_5"},
+            {event="SOCIALIZE_OOJ_GENERIC_6"},
+            {event="SOCIALIZE_TYRDEO_OOJ_WEALSEY_1",req="TYRDEO_AND_BIRD",min=1,max=2147483647},
+            {event="SOCIALIZE_OOJ_MORPH_1",req="SOCIALIZE_OOJ_MORPH",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_OOJ_1",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_ALKALI_OOJ_2",req="unique_alkali",min=1,max=2147483647},
+            {event="SOCIALIZE_OOJ_JERRY_1",req="unique_jerry",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_AENWITHE_LIST",races={"unique_wither"},fallback="SOCIALIZE_AENWITHE_NOTHING",entries={
+        }},
+        {event="SOCIALIZE_GUNTPUT_LIST",races={"unique_guntput"},fallback="SOCIALIZE_GUNTPUT_NOTHING",entries={
+            {event="SOCIALIZE_GUNTPUT_GENERIC_1"},
+            {event="SOCIALIZE_GUNTPUT_GENERIC_2"},
+            {event="SOCIALIZE_GUNTPUT_GENERIC_3"},
+            {event="SOCIALIZE_GUNTPUT_GENERIC_4"},
+            {event="SOCIALIZE_GUNTPUT_GENERIC_5"},
+            {event="SOCIALIZE_GUNTPUT_GENERIC_6"},
+            {event="SOCIALIZE_GUNTPUT_JERRY_1",req="unique_jerry",min=1,max=2147483647},
+            {event="SOCIALIZE_GUNTPUT_NIGHTS_1",req="unique_nights",min=1,max=2147483647},
+            {event="SOCIALIZE_GUNTPUT_BILLY_1",req="LIST_VARIANT_BILLY",min=1,max=2147483647},
+            {event="SOCIALIZE_TUCO_GUNTPUT_1",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_METYUNT_GUNTPUT_1",req="unique_metyunt",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_METYUNT_LIST",races={"unique_metyunt"},fallback="SOCIALIZE_METYUNT_NOTHING",entries={
+            {event="SOCIALIZE_METYUNT_GENERIC_1"},
+            {event="SOCIALIZE_METYUNT_GENERIC_2"},
+            {event="SOCIALIZE_METYUNT_GENERIC_3"},
+            {event="SOCIALIZE_METYUNT_GENERIC_4"},
+            {event="SOCIALIZE_METYUNT_GENERIC_5"},
+            {event="SOCIALIZE_METYUNT_BILLY_1",req="LIST_VARIANT_BILLY",min=1,max=2147483647},
+            {event="SOCIALIZE_METYUNT_BILLY_2",req="LIST_VARIANT_BILLY",min=1,max=2147483647},
+            {event="SOCIALIZE_METYUNT_BILLY_3",req="LIST_VARIANT_BILLY",min=1,max=2147483647},
+            {event="SOCIALIZE_METYUNT_GUNTPUT_1",req="unique_guntput",min=1,max=2147483647},
+            {event="SOCIALIZE_OBYN_METYUNT_1",req="unique_obyn",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_OBYN_LIST",races={"unique_obyn"},fallback="SOCIALIZE_OBYN_NOTHING",entries={
+            {event="SOCIALIZE_OBYN_GENERIC_1"},
+            {event="SOCIALIZE_OBYN_GENERIC_2"},
+            {event="SOCIALIZE_OBYN_GENERIC_3"},
+            {event="SOCIALIZE_OBYN_GENERIC_4"},
+            {event="SOCIALIZE_OBYN_GENERIC_5"},
+            {event="SOCIALIZE_OBYN_METYUNT_1",req="unique_metyunt",min=1,max=2147483647},
+            {event="SOCIALIZE_OBYN_TUCO_1",req="unique_tuco",min=1,max=2147483647},
+            {event="SOCIALIZE_OBYN_ANURAK_1",req="unique_anurak",min=1,max=2147483647},
+            {event="SOCIALIZE_OBYN_ANURAK_2",req="ANURAK_OBYN_NOSYLVAN",min=1,max=2147483647},
+            {event="SOCIALIZE_SYLVAN_TRIO_1",req="SYLVAN_TRIO",min=1,max=2147483647},
+        }},
+        {event="SOCIALIZE_QUEEN_LIST",races={"unique_queen","easter_angel"},fallback="SOCIALIZE_QUEEN_NOTHING",entries={
+            {event="SOCIALIZE_QUEEN_GENERIC_1"},
+            {event="SOCIALIZE_QUEEN_GENERIC_2"},
+            {event="SOCIALIZE_QUEEN_GENERIC_3"},
+        }},
+        {event="SOCIALIZE_A55_LIST",races={"A55_BATTLE","A55_BOARDER"},fallback="SOCIALIZE_A55_NOTHING",entries={
+            {event="SOCIALIZE_A55_GENERIC_1"},
+            {event="SOCIALIZE_A55_GENERIC_2"},
+            {event="SOCIALIZE_A55_GENERIC_3"},
+            {event="SOCIALIZE_A55_GENERIC_4"},
+            {event="SOCIALIZE_A55_GENERIC_5"},
+            {event="SOCIALIZE_A55_GENERIC_6"},
+            {event="SOCIALIZE_A55_JERRY_1",req="unique_jerry",min=1,max=2147483647},
+            {event="SOCIALIZE_A55_DOCTOR_1",req="LIST_DOCTOR_DRONES",min=1,max=2147483647},
+            {event="SOCIALIZE_A55_DOCTOR_2",req="LIST_DOCTOR_DRONES",min=1,max=2147483647},
+            {event="SOCIALIZE_A55_DOCTOR_3",req="LIST_DOCTOR_DRONES",min=1,max=2147483647},
+            {event="SOCIALIZE_A55_DOCTOR_4",req="LIST_DOCTOR_DRONES",min=1,max=2147483647},
+            {event="SOCIALIZE_A55_DOCTOR_5",req="LIST_DOCTOR_DRONES",min=1,max=2147483647},
+            {event="SOCIALIZE_A55_DOCTOR_AENWITHE_1",req="SOCIALIZE_A55_AENWITHE_DOCTOR",min=1,max=2147483647},
+        }},
+    }
+    -- All native unique crew use the same direct modal route, including
+    -- the four groups with roster/system effects. No Lua crew pointer is
+    -- kept across the event. The native engine applies all consequences.
+    -- Unknown external groups retain their existing ACCEPT fallback.
+    local modalGroups={}
+    for _,group in ipairs(catalog) do
+        register(group)
+        modalGroups[group]=true
+    end
+    -- A55 is an inventory drone with a crew shell, not a manifest
+    -- member. Native STORAGE_CHECK_CREW_REAL uses LIST_A55 even when
+    -- the drone is not deployed. Give it its own header access.
+    local a55Group=registry.A55_BATTLE
+    local function a55Present(ship)
+        return (requirement(ship,"LIST_A55") or 0)>0
+            or (requirement(ship,"A55_BATTLE") or 0)>0
+            or (requirement(ship,"A55_BOARDER") or 0)>0
+    end
+    local gnomeGroup={event="GNOME_SHAKE",races={"gnome"},entries={},kind="gnome"}
+    register(gnomeGroup)
+    modalGroups[gnomeGroup]=true
+
+    local function jerryActions(ship,race)
+        if race=="unique_jerry_pony" or race=="unique_jerry_pony_crystal" then return true end
+        if race~="unique_jerry_gun" then return false end
+        return (requirement(ship,"JERRY_AND_HORSE") or 0)>0
+            or (requirement(ship,"JERRY_AND_CRYSTAL") or 0)>0
+    end
+    local function questAvailable(ship)
+        return (requirement(ship,"ELLIE_QUEST_CHECK") or 0)>0
+            and (requirement(ship,"loc_ellie_fail") or 0)==0
+            and (requirement(ship,"loc_ellie_quest_progress") or 0)==0
+            and (requirement(ship,"loc_ellie_quest_count") or 0)<5
+    end
+    local function unread(ship,group)
+        if group.kind=="gnome" then return true end
+        if group.event=="SOCIALIZE_ELLIE_LIST" and questAvailable(ship) then return true end
+        for _,entry in ipairs(group.entries) do
+            if eligible(ship,entry) and not seen(entry.event) then return true end
+        end
+        return false
+    end
+    local function safe(ship)
+        local gui=Hyperspace.App.gui
+        return ship and not ship.bJumping and not gui.dangerLocation
+            and not gui.event_pause and not gui.choiceBoxOpen
+    end
+    local function conversation(row)
+        if not row then return end
+        -- Crew definitions can report a base species as well as an
+        -- exact custom blueprint. Never identify by the displayed name.
+        for _,key in ipairs({row.race or "",row.species or "",row.blueprintRace or ""}) do
+            if registry[key] then return registry[key],key end
+        end
+    end
+    local function cards(ship)
+        if not ship then return {} end
+        local result={}
+        local hasGnomeCard,hasA55Card=false,false
+        for _,c in ipairs(MORPH.chatCards(ship)) do
+            c.group,c.race=conversation(c.row)
+            if c.group then
+                result[#result+1]=c
+                if c.group==gnomeGroup then hasGnomeCard=true end
+                if c.group==a55Group then hasA55Card=true end
+            end
+        end
+        -- MV's Gnome normally has NO_SLOT, so the native manifest has no
+        -- portrait for it. Reserve header space left of the native page
+        -- arrows, never assign it to another crew's portrait.
+        local blocked=MORPH.chatBlocked(ship)
+        if not hasA55Card and not blocked and a55Present(ship) then
+            result[#result+1]={row={id="oui_a55",name="A5540L3"},group=a55Group,race="LIST_A55",
+                header="A55",virtual=true,area={x=661,y=132,w=84,h=28}}
+        end
+        if not hasGnomeCard and not blocked and (requirement(ship,"gnome") or 0)>0 then
+            local ok,row=pcall(function()
+                local list=ship.vCrewList
+                for i=0,list:size()-1 do
+                    local r=MORPH.chatIdentity(list[i])
+                    if r and r.talkable and conversation(r)==gnomeGroup then return r end
+                end
+            end)
+            if ok and row then
+                local group,race=conversation(row)
+                result[#result+1]={row=row,group=group,race=race,header="GNOME",
+                    area={x=748,y=132,w=89,h=28}}
+            end
+        end
+        return result
+    end
+    function CHAT.draw(ship)
+        -- The factory order changes on the native release, not on the
+        -- initial drag. Do not leave buttons on source/drop portraits
+        -- while the game is rearranging them.
+        shownCards={}
+        if nativeDrag then hovered=nil; return end
+        local mouse=LOCALE_LAYOUT.mouse()
+        local gl=Graphics.CSurface
+        local over=nil
+        gl.GL_PushMatrix()
+        gl.GL_Translate(LOCALE_LAYOUT.x,LOCALE_LAYOUT.y,0)
+        local ok,err=pcall(function()
+            for _,c in ipairs(cards(ship)) do
+                local r,a=c.row,c.area
+                local hit=inside(mouse.x,mouse.y,a)
+                local selected=queue and queue.id==r.id
+                local path=unread(ship,c.group) and "chat" or "chat_not"
+                if selected or hit then path=path.."_sel" end
+                local iconArea=a
+                if c.header then
+                    iconArea={x=a.x+a.w-28,y=a.y,w=28,h=28}
+                    center(FONT_BOLD_COMPACT,a.x+(a.w-28)/2,a.y+7,c.header,color(1,1,1))
+                end
+                if not drawSkin("buttons/"..path,iconArea) then
+                    frame(iconArea,color(0.05,0.15,0.22),color(0.9,0.95,1))
+                    center(FONT_BOLD_COMPACT,iconArea.x+14,iconArea.y+5,"...",color(1,1,1))
+                end
+                shownCards[#shownCards+1]=c
+                if hit then
+                    over=r.id
+                    pcall(function()
+                        Hyperspace.Mouse.tooltipTitle="Talk to "..r.name
+                        local direct=modalGroups[c.group] and modalEnabled
+                        if c.group==gnomeGroup then
+                            Hyperspace.Mouse.tooltipTitle="Gnome"
+                            Hyperspace.Mouse.tooltip=safe(ship) and "Shake the gnome." or "Requires a safe beacon."
+                            return
+                        end
+                        if c.group.event=="SOCIALIZE_JERRY_LIST" and jerryActions(ship,c.race) then
+                            Hyperspace.Mouse.tooltip=not safe(ship) and "Talk to your crew at a safe beacon."
+                                or direct and "Talk to Jerry or manage his steed."
+                                or "Select and close the ship menu to talk to Jerry or manage his steed."
+                            return
+                        end
+                        Hyperspace.Mouse.tooltip=not safe(ship) and "Talk to your crew at a safe beacon."
+                            or selected and (direct and "Opening conversation..." or "Close the ship menu to talk. Click again to cancel.")
+                            or (direct and (unread(ship,c.group) and "New dialogue available. Click to talk." or "No new dialogue. Click to talk.")
+                                or (unread(ship,c.group) and "New dialogue available. Select and close the ship menu."
+                                or "No new dialogue. Select and close the ship menu to talk."))
+                    end)
+                end
+            end
+        end)
+        gl.GL_PopMatrix()
+        gl.GL_SetColor(color(1,1,1))
+        if not ok then shownCards={}; diagnostic("Crew conversation render failed: "..tostring(err)); return end
+        if over and over~=hovered then playNativeSound(SOUND_HOVER) end
+        hovered=over
+    end
+    function CHAT.clear()
+        hovered=nil
+        nativeDrag=false
+        shownCards={}
+    end
+    function CHAT.beginNativeDrag(ship,x,y)
+        if not Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP then return end
+        if MORPH.chatNativePortrait(ship,x,y) then
+            nativeDrag=true
+            shownCards={}
+            hovered=nil
+        end
+    end
+    function CHAT.click(ship,x,y,isRefund)
+        if isRefund or nativeDrag then return false end
+        -- A newly opened native confirmation may cover a previously
+        -- drawn icon. Never consume its Yes/No, even before redraw.
+        if MORPH.chatBlocked(ship) then shownCards={}; return false end
+        -- The click must agree with BOTH the last drawn icon and the new
+        -- factory order. If the native roster reordered between frames,
+        -- consume the stale icon safely, never open another crew's chat.
+        for _,shown in ipairs(shownCards) do
+            if inside(x,y,shown.area) then
+                local c
+                for _,live in ipairs(cards(ship)) do
+                    if live.row.id==shown.row.id and live.race==shown.race and live.group==shown.group
+                        and live.area.x==shown.area.x and live.area.y==shown.area.y
+                        and inside(x,y,live.area) then c=live; break end
+                end
+                if not c then
+                    pressed=true
+                    queue=nil
+                    shownCards={}
+                    diagnostic("Chat click ignored: portrait order changed before redraw")
+                    return true
+                end
+                pressed=true
+                if queue and queue.id==c.row.id then queue=nil
+                elseif safe(ship) then
+                    queue={id=c.row.id,race=c.race,group=c.group,virtual=c.virtual}
+                    diagnostic("Chat selected: "..c.group.event.."; automatic="..tostring(c.group==gnomeGroup or (modalEnabled and modalGroups[c.group]) or false))
+                else playNativeSound(SOUND_FAIL); return true end
+                playNativeSound(SOUND_SELECT)
+                return true
+            end
+        end
+        return false
+    end
+    function CHAT.cancelNativeDrag()
+        if nativeDrag then
+            nativeDrag=false
+            shownCards={}
+            hovered=nil
+        end
+    end
+    function CHAT.release()
+        local was=pressed
+        pressed=false
+        -- Never swallow a native drag release. The next post-render
+        -- reads the reordered live vector and recreates the hitboxes.
+        CHAT.cancelNativeDrag()
+        if was and queue then diagnostic("Chat: initiating click released") end
+        return was
+    end
+    function CHAT.close(accept)
+        CHAT.clear()
+        pressed=false
+        if not accept then
+            queue=nil; clearReturn()
+            overlayActive=false
+            modalQuiet,modalMissTicks=0,0
+            choiceRendered,choiceThisFrame=false,false
+        elseif overlayActive then
+            -- The engine genuinely closed the window. Do not touch a
+            -- stale pointer or synthesize a click to reopen it.
+            diagnostic("Chat native modal: actual ship menu closed; using ACCEPT fallback")
+            modalEnabled=false
+            overlayActive=false
+            modalQuiet,modalMissTicks=0,0
+            choiceRendered,choiceThisFrame=false,false
+        end
+    end
+    function CHAT.externalReady(ship)
+        if overlayActive or not safe(ship) then return false end
+        if sessionOpen or Hyperspace.App.gui.menu_pause then
+            return modalEnabled and sessionOpen and Hyperspace.App.gui.menu_pause
+        end
+        return true
+    end
+    function CHAT.dispatchExternal(ship,event)
+        if not CHAT.externalReady(ship) then return false end
+        local gui=Hyperspace.App.gui
+        overlayActive=not not (sessionOpen and gui.menu_pause and modalEnabled)
+        overlayHiddenLogged=false
+        choiceRendered,choiceThisFrame=false,false
+        modalQuiet,modalMissTicks=0,0
+        Hyperspace.playerVariables[returnKey]=1
+        returnQuiet=0
+        local ok,err=pcall(function()
+            Hyperspace.CustomEventsParser.GetInstance():LoadEvent(Hyperspace.App.world,event,false,-1)
+        end)
+        if not ok then
+            clearReturn()
+            if overlayActive then modalEnabled=false end
+            overlayActive=false
+        end
+        diagnostic(ok and ("Equipment event dispatched: "..event) or ("Equipment event failed: "..tostring(err)))
+        -- Even on error, never repeat a partially executed event.
+        return true,ok
+    end
+    function CHAT.externalModalAvailable() return modalEnabled end
+    function CHAT.tick(ship)
+        if not queue or nativeDrag or overlayActive or LAB.busy() or MORPH.busy() then return false end
+        local gui=Hyperspace.App.gui
+        if gui.event_pause or gui.choiceBoxOpen then return false end
+        local inMenu=sessionOpen or gui.menu_pause
+        if inMenu then
+            if not modalGroups[queue.group] then return false end
+            if not sessionOpen or not gui.menu_pause or not MORPH.isCrewTab(currentTab)
+                or (queue.group~=gnomeGroup and not modalEnabled) then return false end
+            -- Wait until the initiating click/tap has been released.
+            if Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP and pressed then return false end
+        end
+        local record=queue
+        if not safe(ship) then queue=nil; return false end
+        local row,group,race
+        if record.virtual and record.group==a55Group and a55Present(ship) then
+            row,group,race={id=record.id},a55Group,"LIST_A55"
+        else
+            row=MORPH.chatMember(ship,record.id)
+            group,race=conversation(row)
+        end
+        if not row or race~=record.race or group~=record.group then
+            queue=nil
+            diagnostic("Crew conversation cancelled: crew changed")
+            return false
+        end
+        queue=nil
+        row=nil
+        -- No raw crew userdata held by our frame caches may survive a
+        -- native event which can remove or transform a crew member.
+        CHAT.clear()
+        MORPH.clearFrame()
+        if group==gnomeGroup then
+            -- Native GNOME_SHAKE has 15 equally weighted sound-only
+            -- outcomes followed by an Onboard return. Play the same
+            -- sound IDs, without loading the unrelated menu.
+            if (requirement(ship,"gnome") or 0)>0 then
+                playNativeSound("gm_shake_"..math.random(1,15))
+                diagnostic("Gnome shaken")
+            end
+            return true
+        end
+        overlayActive=inMenu and modalEnabled
+        overlayHiddenLogged=false
+        choiceRendered,choiceThisFrame=false,false
+        modalQuiet,modalMissTicks=0,0
+        -- Ellie has a separate native quest branch. The bridge only
+        -- presents the two original event entry points and native req.
+        local event=record.group.event
+        if event=="SOCIALIZE_ELLIE_LIST" and (requirement(ship,"ELLIE_QUEST_CHECK") or 0)>0 then
+            event="OUI_CHAT_ELLIE"
+        elseif event=="SOCIALIZE_JERRY_LIST" and jerryActions(ship,record.race) then
+            -- The native conditions are checked again in the event.
+            event="OUI_CHAT_JERRY"
+        end
+        -- Set before LoadEvent: some native branches synchronously load
+        -- a storage return without displaying any intermediate choice.
+        Hyperspace.playerVariables[returnKey]=1
+        returnQuiet=0
+        local ok,err=pcall(function()
+            Hyperspace.CustomEventsParser.GetInstance():LoadEvent(Hyperspace.App.world,event,false,-1)
+        end)
+        if not ok then
+            clearReturn()
+            -- Never retry an event which may have partially executed.
+            if overlayActive then modalEnabled=false end
+            overlayActive=false
+        end
+        diagnostic(ok and ("Crew conversation dispatched: "..event.."; route="..(overlayActive and "modal" or "after ACCEPT")
+            .."; menu_pause="..tostring(gui.menu_pause).."; choiceBoxOpen="..tostring(gui.choiceBoxOpen))
+            or ("Crew conversation failed: "..tostring(err)))
+        return true
+    end
+end
+MORPH.initChat()
+MORPH.initChat=nil
+
 
 
 -- WEAPON INTERACTIONS: HEKTAR MODULES AND WEAPON/DRONE MODES (MV 5.5.1)
@@ -4665,13 +5981,212 @@ local modeGroups={
   {id="SCANNER_RECON",mode="RECON",art="weapon_misc/scanner.png",fw=40,fh=50,tw=1600,th=50},
   {id="SCANNER_BAIT",mode="BAIT",art="weapon_misc/scanner.png",fw=40,fh=50,tw=1600,th=50},
  }},
+ {label="SYMBIONT",short="SYMBIONT",kind="mixed",modes={
+  {id="SYMBIONT",mode="ORIGINAL",kind="weapon",art="weapon_bossloot/symbiont_container.png",fw=40,fh=46,tw=40,th=46,iconUpright=true},
+  {id="SYMBIONT_DEFENSE",mode="DEFENSE II",kind="drone",art="boss_symbiont_defense_2"},
+  {id="SYMBIONT_DEFENSE_MISSILE",mode="ANTI-MISSILE",kind="drone",art="boss_symbiont_togguardian2_m"},
+  {id="SYMBIONT_DEFENSE_DRONE",mode="ANTI-DRONE",kind="drone",art="boss_symbiont_togguardian2_d"},
+  {id="SYMBIONT_LASER",mode="LASER",kind="drone",art="boss_symbiont_combat2_l"},
+  {id="SYMBIONT_BEAM",mode="BEAM",kind="drone",art="boss_symbiont_combat2_b"},
+  {id="SYMBIONT_FIRE",mode="FIRE",kind="drone",art="boss_symbiont_hellraiser_f"},
+  {id="SYMBIONT_HULL",mode="ANTI-HULL",kind="drone",art="boss_symbiont_hellraiser_h"},
+  {id="SYMBIONT_ION",mode="AMP ION",kind="drone",art="boss_symbiont_ion1_a3"},
+  {id="SYMBIONT_ENERGY",mode="AMP ENERGY",kind="drone",art="boss_symbiont_energy1_a3"},
+  {id="SYMBIONT_FOCUS",mode="AMP PINPOINT",kind="drone",art="boss_symbiont_focus_a3"},
+  {id="SYMBIONT_FLAK",mode="AMP FLAK",kind="drone",art="boss_symbiont_flak_a3"},
+  {id="SYMBIONT_OMNI",mode="OMNI",kind="drone",art="boss_symbiont_omni"},
+  {id="SYMBIONT_ANCIENT_LASER",mode="HARBINGER",kind="drone",art="boss_symbiont_ancient_laser2"},
+  {id="SYMBIONT_ANCIENT_DEFENSE",mode="OVERWATCHER",kind="drone",art="boss_symbiont_ancient_defense1"},
+  {id="SYMBIONT_ANCIENT_ION",mode="PLASMA",kind="drone",art="boss_symbiont_ancient_ion"},
+  {id="SYMBIONT_ANCIENT_MISSILE",mode="CARNAGE",kind="drone",art="boss_symbiont_ancient_missiles"},
+ }},
+ {label="CHAOTIC SYMBIONT",short="CHAOS SYM.",kind="mixed",modes={
+  {id="SYMBIONT_CHAOS",mode="ORIGINAL",kind="weapon",art="weapon_bossloot/symbiont_chaos_container.png",fw=40,fh=46,tw=40,th=46,iconUpright=true},
+  {id="SYMBIONT_CHAOS_DEFENSE",mode="DEFENSE II",kind="drone",art="boss_symbiont_chaos_defense_2"},
+  {id="SYMBIONT_CHAOS_DEFENSE_MISSILE",mode="ANTI-MISSILE",kind="drone",art="boss_symbiont_chaos_togguardian2_m"},
+  {id="SYMBIONT_CHAOS_DEFENSE_DRONE",mode="ANTI-DRONE",kind="drone",art="boss_symbiont_chaos_togguardian2_d"},
+  {id="SYMBIONT_CHAOS_LASER",mode="LASER",kind="drone",art="boss_symbiont_chaos_combat2_l"},
+  {id="SYMBIONT_CHAOS_BEAM",mode="BEAM",kind="drone",art="boss_symbiont_chaos_combat2_b"},
+  {id="SYMBIONT_CHAOS_FIRE",mode="FIRE",kind="drone",art="boss_symbiont_chaos_hellraiser_f"},
+  {id="SYMBIONT_CHAOS_HULL",mode="ANTI-HULL",kind="drone",art="boss_symbiont_chaos_hellraiser_h"},
+  {id="SYMBIONT_CHAOS_ION",mode="AMP ION",kind="drone",art="boss_symbiont_chaos_ion1_a3"},
+  {id="SYMBIONT_CHAOS_ENERGY",mode="AMP ENERGY",kind="drone",art="boss_symbiont_chaos_energy1_a3"},
+  {id="SYMBIONT_CHAOS_FOCUS",mode="AMP PINPOINT",kind="drone",art="boss_symbiont_chaos_focus_a3"},
+  {id="SYMBIONT_CHAOS_FLAK",mode="AMP FLAK",kind="drone",art="boss_symbiont_chaos_flak_a3"},
+  {id="SYMBIONT_CHAOS_OMNI",mode="OMNI",kind="drone",art="boss_symbiont_chaos_omni"},
+  {id="SYMBIONT_CHAOS_ANCIENT_LASER",mode="HARBINGER",kind="drone",art="boss_symbiont_chaos_ancient_laser2"},
+  {id="SYMBIONT_CHAOS_ANCIENT_DEFENSE",mode="OVERWATCHER",kind="drone",art="boss_symbiont_chaos_ancient_defense1"},
+  {id="SYMBIONT_CHAOS_ANCIENT_ION",mode="PLASMA",kind="drone",art="boss_symbiont_chaos_ancient_ion"},
+  {id="SYMBIONT_CHAOS_ANCIENT_MISSILE",mode="CARNAGE",kind="drone",art="boss_symbiont_chaos_ancient_missiles"},
+ }},
+ {label="CLONE CANNON",short="CLONER",kind="weapon",nativeAction=true,modes={
+  {id="CLONE_CANNON",mode="EMPTY",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_BABYORCHID",mode="BABY",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_BIRD",mode="SONGBIRD",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_ANCIENT",mode="OBELISK",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_AVATAR",mode="COGNITIVE",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_AVATAR_ROYAL",mode="ADVANCED COGNITIVE",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_AUGMENTED",mode="AUGMENTED",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_BISHOP",mode="BISHOP",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_CARETAKER",mode="CARETAKER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_CLAN",mode="CLANSMAN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_COMMANDO",mode="COMMANDO",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_CRUSADER",mode="CRUSADER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_PALADIN",mode="PALADIN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_CRYSTAL",mode="CRYSTAL",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SSLG",mode="SSLG",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_CULTIST",mode="CULTIST",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_DEFEND",mode="DEFENDER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_DUSK",mode="DUSKBRINGER",art="weapon_misc/dusk_launcher.png",fw=54,fh=80,tw=1836,th=80},
+  {id="CLONE_CANNON_ENGINEER",mode="ENGINEER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_TECHNICIAN",mode="TECHNICIAN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_ENGI",mode="ENGI",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_PHANTOM",mode="PHANTOM",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_PHANTOM_ALPHA",mode="PHANTOM ALPHA",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_GOUL",mode="GOUL",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_GOUL_ALPHA",mode="GOUL ALPHA",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_MARE",mode="MARE",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_MARE_ALPHA",mode="MARE ALPHA",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_WRAITH",mode="WRAITH",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_WRAITH_ALPHA",mode="WRAITH ALPHA",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_HATCH",mode="HATCHLING",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_PONY",mode="EQUINOID",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_PONYC",mode="CRYSTAL EQUINOID",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_HUMAN",mode="HUMAN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_LANIUS",mode="LANIUS",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_LIZARD",mode="LIZARD",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_MANTIS",mode="MANTIS",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_FREEMANTIS",mode="FREE MANTIS",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_MEDIC",mode="MEDIC",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_MONK",mode="MONK",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_INFERNUM",mode="INFERNUM",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_ORCHID",mode="ORCHID",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_PRAETOR",mode="PRAETOR",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_OSMIAN",mode="OSMIAN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_OUTCAST",mode="OUTCAST",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_PEACE",mode="PEACEKEEPER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_QUEEN",mode="SPIDER QUEEN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_RADIANT",mode="RADIANT",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_RADICAL",mode="MARTYR",art="weapon_misc/dusk_launcher.png",fw=54,fh=80,tw=1836,th=80},
+  {id="CLONE_CANNON_DEVORAK",mode="DEVORAK",art="weapon_misc/dusk_launcher.png",fw=54,fh=80,tw=1836,th=80},
+  {id="CLONE_CANNON_ANURAK",mode="ANURAK",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_ROCK",mode="ROCK",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_ROYAL",mode="ROYAL OBELISK",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SABO",mode="SABOTEUR",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_KNIGHT",mode="KNIGHT",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_RANGER",mode="RANGER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SENTINEL",mode="SENTINEL",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SEPARATIST",mode="SEPARATIST",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SHELL",mode="SHELL",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SHELL_GUARDIAN",mode="SHELL GUARDIAN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SHELL_MECH",mode="SHELL MECHANIC",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SHELL_MEDIC",mode="SHELL SCIENTIST",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SLUG",mode="SLUG",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_HEKTAR",mode="HEKTAR",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SIREN",mode="SIREN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_HARPY",mode="HARPY",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SOLDIER",mode="SOLDIER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_MFK",mode="MFK ACE",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_ANGEL",mode="ANGEL",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SPIDER",mode="SPIDER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_SUZERAIN",mode="SUZERAIN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_WARLORD",mode="WARLORD",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_WEAVER",mode="WEAVER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_WELDER",mode="WELDER",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_ZOLTAN",mode="ZOLTAN",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_VAMPWEED",mode="VAMPWEED",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_CULTIVATOR",mode="CULTIVATOR",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_LEECH",mode="LEECH",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+  {id="CLONE_CANNON_AMPERE",mode="AMPERE",art="weapon_misc/clone_launcher.png",fw=54,fh=80,tw=162,th=80},
+ }},
 }
+MODULAR.cannonOptions={
+ {id="CLONE_CANNON_BABYORCHID",req={"ORCHID_KIDS"}},
+ {id="CLONE_CANNON_BIRD",req={"unique_tyrdeo_bird"}},
+ {id="CLONE_CANNON_ANCIENT",req={"obelisk"}},
+ {id="CLONE_CANNON_AVATAR",req={"LIST_VARIANT_COGNITIVE"}},
+ {id="CLONE_CANNON_AVATAR_ROYAL",req={"LIST_CREW_RCOGNITIVE"}},
+ {id="CLONE_CANNON_AUGMENTED",req={"lanius_augmented"}},
+ {id="CLONE_CANNON_BISHOP",req={"mantis_bishop"}},
+ {id="CLONE_CANNON_CARETAKER",req={"orchid_caretaker"}},
+ {id="CLONE_CANNON_CLAN",req={"slug_clansman"}},
+ {id="CLONE_CANNON_COMMANDO",req={"rock_commando"}},
+ {id="CLONE_CANNON_CRUSADER",req={"rock_crusader"}},
+ {id="CLONE_CANNON_PALADIN",req={"rock_paladin"}},
+ {id="CLONE_CANNON_CRYSTAL",req={"crystal"}},
+ {id="CLONE_CANNON_SSLG",req={"crystal_liberator"}},
+ {id="CLONE_CANNON_CULTIST",req={"rock_cultist"}},
+ {id="CLONE_CANNON_DEFEND",req={"engi_defender"}},
+ {id="CLONE_CANNON_DUSK",req={"zoltan_devotee"}},
+ {id="CLONE_CANNON_ENGINEER",req={"human_engineer","easter_bubby"}},
+ {id="CLONE_CANNON_TECHNICIAN",req={"human_technician"}},
+ {id="CLONE_CANNON_ENGI",req={"engi"}},
+ {id="CLONE_CANNON_PHANTOM",req={"phantom"}},
+ {id="CLONE_CANNON_PHANTOM_ALPHA",req={"phantom_alpha"}},
+ {id="CLONE_CANNON_GOUL",req={"phantom_goul"}},
+ {id="CLONE_CANNON_GOUL_ALPHA",req={"phantom_goul_alpha"}},
+ {id="CLONE_CANNON_MARE",req={"phantom_mare"}},
+ {id="CLONE_CANNON_MARE_ALPHA",req={"phantom_mare_alpha"}},
+ {id="CLONE_CANNON_WRAITH",req={"phantom_wraith"}},
+ {id="CLONE_CANNON_WRAITH_ALPHA",req={"phantom_wraith_alpha"}},
+ {id="CLONE_CANNON_HATCH",req={"spider_hatch"}},
+ {id="CLONE_CANNON_PONY",req={"pony","pony_tamed"}},
+ {id="CLONE_CANNON_PONYC",req={"ponyc"}},
+ {id="CLONE_CANNON_HUMAN",req={"human"}},
+ {id="CLONE_CANNON_LANIUS",req={"lanius"}},
+ {id="CLONE_CANNON_LIZARD",req={"lizard"}},
+ {id="CLONE_CANNON_MANTIS",req={"mantis"}},
+ {id="CLONE_CANNON_FREEMANTIS",req={"mantis_free"}},
+ {id="CLONE_CANNON_MEDIC",req={"human_medic","easter_tommy"}},
+ {id="CLONE_CANNON_MONK",req={"zoltan_monk"}},
+ {id="CLONE_CANNON_INFERNUM",req={"zoltan_infernum"}},
+ {id="CLONE_CANNON_ORCHID",req={"orchid"}},
+ {id="CLONE_CANNON_PRAETOR",req={"orchid_praetor"}},
+ {id="CLONE_CANNON_OSMIAN",req={"zoltan_osmian"}},
+ {id="CLONE_CANNON_OUTCAST",req={"rock_outcast"}},
+ {id="CLONE_CANNON_PEACE",req={"zoltan_peacekeeper"}},
+ {id="CLONE_CANNON_QUEEN",req={"unique_queen","easter_angel"}},
+ {id="CLONE_CANNON_RADIANT",req={"shell_radiant"}},
+ {id="CLONE_CANNON_RADICAL",req={"zoltan_martyr"}},
+ {id="CLONE_CANNON_DEVORAK",req={"unique_devorak"}},
+ {id="CLONE_CANNON_ANURAK",req={"unique_anurak"}},
+ {id="CLONE_CANNON_ROCK",req={"rock","easter_brick"}},
+ {id="CLONE_CANNON_ROYAL",req={"obelisk_royal"}},
+ {id="CLONE_CANNON_SABO",req={"slug_saboteur"}},
+ {id="CLONE_CANNON_KNIGHT",req={"slug_knight"}},
+ {id="CLONE_CANNON_RANGER",req={"slug_ranger"}},
+ {id="CLONE_CANNON_SENTINEL",req={"crystal_sentinel"}},
+ {id="CLONE_CANNON_SEPARATIST",req={"LIST_VARIANT_SEPARATIST"}},
+ {id="CLONE_CANNON_SHELL",req={"shell"}},
+ {id="CLONE_CANNON_SHELL_GUARDIAN",req={"shell_guardian"}},
+ {id="CLONE_CANNON_SHELL_MECH",req={"shell_mechanic"}},
+ {id="CLONE_CANNON_SHELL_MEDIC",req={"shell_scientist"}},
+ {id="CLONE_CANNON_SLUG",req={"slug"}},
+ {id="CLONE_CANNON_HEKTAR",req={"LIST_VARIANT_HEKTAR"}},
+ {id="CLONE_CANNON_SIREN",req={"siren"}},
+ {id="CLONE_CANNON_HARPY",req={"siren_harpy"}},
+ {id="CLONE_CANNON_SOLDIER",req={"human_soldier","easter_coomer"}},
+ {id="CLONE_CANNON_MFK",req={"human_mfk"}},
+ {id="CLONE_CANNON_ANGEL",req={"human_angel"}},
+ {id="CLONE_CANNON_SPIDER",req={"spider"}},
+ {id="CLONE_CANNON_SUZERAIN",req={"mantis_suzerain"}},
+ {id="CLONE_CANNON_WARLORD",req={"mantis_warlord"}},
+ {id="CLONE_CANNON_WEAVER",req={"spider_weaver"}},
+ {id="CLONE_CANNON_WELDER",req={"lanius_welder"}},
+ {id="CLONE_CANNON_ZOLTAN",req={"zoltan"}},
+ {id="CLONE_CANNON_VAMPWEED",req={"orchid_vampweed"}},
+ {id="CLONE_CANNON_CULTIVATOR",req={"orchid_cultivator"}},
+ {id="CLONE_CANNON_LEECH",req={"leech"}},
+ {id="CLONE_CANNON_AMPERE",req={"leech_ampere"}},
+}
+MODULAR.cannonById={}
+for _,option in ipairs(MODULAR.cannonOptions) do MODULAR.cannonById[option.id]=option end
 local modeGroupsByKey={}
 for _,group in ipairs(modeGroups) do
  group.key=group.modes[1].id
  modeGroupsByKey[group.key]=group
  for _,v in ipairs(group.modes) do
-  v.group=group; v.kind=group.kind; byId[v.id]=v
+  v.group=group; v.kind=v.kind or group.kind; byId[v.id]=v
  end
 end
 
@@ -4787,6 +6302,7 @@ EXT.api.registerModeVariants=EXT.wrap(function(key,entries)
  EXT.id(key,"group.key")
  local group=modeGroupsByKey[key]
  EXT.check(group,"unknown mode group: "..key)
+ EXT.check(group.kind~="mixed" and not group.nativeAction,"special native group cannot be extended as a free mode")
  publishModes(group,prepareModes(group,entries,1))
 end)
 
@@ -4798,6 +6314,29 @@ local MOD_PREV={x=279,y=44,w=20,h=29}
 local MOD_NEXT={x=578,y=44,w=20,h=29}
 local selected,page,modulePage,frameState,records,pending=nil,0,0,nil,{},nil
 local notice=nil
+local cannonSelection,pendingCannon=nil,nil
+MODULAR.gatlingQueued=nil
+MODULAR.gatlingVariant={id="GATLING_VERSION1",kind="weapon",mode="ASSEMBLY",
+ group={label="GATLING ASSEMBLY",short="GATLING",nativeAction=true,gatling=true},
+ art="weapon_laser/gatling.png",fw=33,fh=89,tw=363,th=89}
+function MODULAR.clearCannonScope()
+ -- Clean a persisted v1.1.8 selection on upgrade; no new scope variables.
+ Hyperspace.playerVariables.loc_oui_cannon_upload=0
+ Hyperspace.playerVariables.loc_oui_cannon_extract=0
+end
+function MODULAR.gatlingAug(ship,id)
+ local n=rawAugCount(id)
+ if n~=nil then return n end
+ local ok,v=pcall(function() return countInVector(ship:GetAugmentationList(),id) end)
+ return ok and v or nil
+end
+function MODULAR.gatlingPart(state)
+ if not state or (state.counts.PART_GATLING_BASE or 0)<1 or (state.counts.PART_GATLING_BARREL or 0)<1 then return nil end
+ for _,id in ipairs({"PART_GATLING_AUGMENT","WEAPON_PREIGNITE"}) do
+  local n=MODULAR.gatlingAug(state.ship,id)
+  if n~=nil and n+(state.cargo[id] or 0)>0 then return id end
+ end
+end
 local snapshotWarning=false
 local blueprintKnown={}
 local consumedLeft,consumedRight=false,false
@@ -4863,6 +6402,9 @@ local function snapshot(ship)
    end
   end
   for i=0,cargo:size()-1 do item(cargo[i],"cargo",nil) end
+  if MODULAR.gatlingPart(result) then
+   result.rows[#result.rows+1]={key="OUI_GATLING_ASSEMBLY",v=MODULAR.gatlingVariant,loc="assembly"}
+  end
   return result
  end)
  if ok then return out end
@@ -4889,8 +6431,8 @@ function MODULAR.canAdd(state,id,loc)
  end
  return MODULAR.hasMethod(state.ship,"AddDrone") or MODULAR.hasMethod(state.equip,"AddDrone")
 end
-function MODULAR.canReplace(state,source,target,loc)
- if not MODULAR.canAdd(state,source.id,loc) or not MODULAR.canAdd(state,target.id,loc) then return false end
+function MODULAR.canReplace(state,source,target,loc,targetLoc)
+ if not MODULAR.canAdd(state,source.id,loc) or not MODULAR.canAdd(state,target.id,targetLoc or loc) then return false end
  -- A cargo removal can displace identical equipped drones. They must be
  -- restorable through the installed route before any item is removed.
  if loc=="cargo" and source.kind=="drone" and (state.droneCounts[source.id] or 0)>0
@@ -4964,12 +6506,20 @@ local function find(rows,key)
 end
 local function deltaFor(state,plans)
  local delta,used,usedAt={},{},{}
+ local projected={weapon=state.nw,drone=state.nd,cargo=state.nc}
+ local caps={weapon=state.cap,drone=state.dcap,cargo=4}
+ local mixed,destinations={},{}
  for _,r in pairs(plans) do
   local old,new=r.source,r.target
   if old.id~=new.id then
    bump(used,old.id,1)
    if used[old.id]>(state.counts[old.id] or 0) then return nil,"ITEM NO LONGER AVAILABLE" end
    if old.group then
+    if old.group.nativeAction then return nil,"REQUIRES NATIVE CONFIGURATION" end
+    if old.kind~=new.kind and r.loc~="cargo" then
+     projected[r.loc]=projected[r.loc]-1
+     mixed[#mixed+1]=r
+    else destinations[r.key]=r.loc end
     local locKey=r.loc..":"..old.id
     bump(usedAt,locKey,1)
     if usedAt[locKey]>(located(state,r.loc)[old.id] or 0) then return nil,"ITEM MOVED OR REMOVED" end
@@ -4989,10 +6539,24 @@ local function deltaFor(state,plans)
  -- All regular cargo panels in MV have four cargo slots. Count actual
  -- physical weapons and cargo, including unrelated weapons/drones/augs.
  -- Never trigger the native overflow dialog as a side effect of detach.
- if state.nw>state.cap or state.nd>state.dcap or state.nc>4 or state.nw+state.nc+net>state.cap+4 then
-  return nil,"NO FREE EQUIPMENT SLOT"
+ if state.nw>state.cap or state.nd>state.dcap or state.nc>4 then return nil,"NO FREE EQUIPMENT SLOT" end
+ table.sort(mixed,function(a,b) return a.key<b.key end)
+ for _,r in ipairs(mixed) do
+  -- Preserve the existing target area policy. Do not force overflow or
+  -- rely on a module being removed from a particular slot.
+  local loc=r.target.kind
+  if projected[loc]>=caps[loc] then loc="cargo" end
+  if projected[loc]>=caps[loc] then return nil,"NO FREE EQUIPMENT SLOT" end
+  projected[loc]=projected[loc]+1
+  destinations[r.key]=loc
  end
- return delta
+ if projected.weapon+projected.cargo+net>state.cap+4 then return nil,"NO FREE EQUIPMENT SLOT" end
+ for _,r in pairs(plans) do
+  if r.source.group and not MODULAR.canReplace(state,r.source,r.target,r.loc,destinations[r.key]) then
+   return nil,"NATIVE EQUIPMENT API UNAVAILABLE"
+  end
+ end
+ return delta,nil,destinations
 end
 local function getBlueprint(id)
  local ok,bp=pcall(function()
@@ -5021,7 +6585,7 @@ local function changePlan(state,row,key)
  if v.group then
   target=byId[key]
   if not target or target.group~=v.group then return nil,"INCOMPATIBLE MODE" end
-  if not MODULAR.canReplace(state,row.v,target,row.loc) then return nil,"NATIVE EQUIPMENT API UNAVAILABLE" end
+  if v.group.nativeAction then return nil,"REQUIRES NATIVE CONFIGURATION" end
  else
   target=modularTarget(v,key)
   if not target then return nil,"INCOMPATIBLE MODULE" end
@@ -5151,6 +6715,14 @@ local function weaponSprite(v,a)
  end
  local tex=loadTexture(path)
  if not tex then return false end
+ if v.iconUpright then
+  local scale=math.min(1,a.w/fw,a.h/fh)
+  local w,h=fw*scale,fh*scale
+  local ok=pcall(function()
+   Graphics.CSurface.GL_BlitImage(tex,a.x+(a.w-w)/2,a.y+(a.h-h)/2,w,h,0,color(1,1,1),false)
+  end)
+  return ok
+ end
  local scale=math.min(1,a.w/fh,a.h/fw)
  local w,h=fw*scale,fh*scale
  local white=color(1,1,1)
@@ -5185,8 +6757,37 @@ end
 local function moduleArea(i)
  return {x=300+((i-1)%2)*139,y=25+math.floor((i-1)/2)*36,w=136,h=34}
 end
+function MODULAR.cannonEligible(ship,option)
+ if not option or not known(option.id) then return false end
+ for _,req in ipairs(option.req) do
+  local ok,n=pcall(function() return ship:HasEquipment(req,true) end)
+  if ok and type(n)=="number" and n>0 then return req end
+ end
+ return false
+end
+function MODULAR.cannonActionAllowed(ship,source,key)
+ if not known(source.id) or not safe(ship) then return false end
+ if source.group.gatling then return key=="OUI_GATLING_BUILD" and MODULAR.gatlingPart(snapshot(ship))~=nil end
+ if source.id=="CLONE_CANNON" then return MODULAR.cannonEligible(ship,MODULAR.cannonById[key]) end
+ return key=="OUI_CLONE_UNLOAD" and MODULAR.cannonById[source.id]~=nil
+end
 local function availableModules(state,v)
  local out={}
+ if v.group and v.group.nativeAction then
+  if v.group.gatling then
+   if MODULAR.gatlingPart(state) and known(v.id) then
+    out[1]={key="OUI_GATLING_BUILD",action=true,label="ASSEMBLE",preview=v}
+   end
+  elseif v.id=="CLONE_CANNON" then
+   for _,option in ipairs(MODULAR.cannonOptions) do
+    if MODULAR.cannonEligible(state.ship,option) then
+     local target=byId[option.id]
+     out[#out+1]={key=option.id,action=true,label=target.mode,preview=target}
+    end
+   end
+  elseif known(v.id) then out[1]={key="OUI_CLONE_UNLOAD",action=true,label="UNLOAD",preview=byId.CLONE_CANNON} end
+  return out
+ end
  if v.group then
   for _,option in ipairs(v.group.modes) do
    if known(option.id) then out[#out+1]={key=option.id,mode=option} end
@@ -5234,13 +6835,12 @@ local function drawInner(ship,state,mouse,p)
     if not hasArt then center(FONT_BODY,a.x+a.w/2,a.y+15,preview.kind=="drone" and "DRONE" or "WEAPON",colors.muted) end
     center(FONT_BOLD_COMPACT,a.x+a.w/2,a.y+29,shorten(label,a.w-6),colors.white)
     center(FONT_BODY,a.x+a.w/2,a.y+42,shorten(preview.mode,a.w-6),colors.white)
-    if r.loc=="cargo" then center(FONT_BODY,a.x+a.w/2,a.y+53,"CARGO",colors.muted) end
+
    else
     weaponSprite(preview,{x=a.x+5,y=a.y+3,w=a.w-10,h=36})
-    center(FONT_BOLD_COMPACT,a.x+a.w/2,a.y+(r.loc=="cargo" and 40 or 45),shorten(r.v.f.label,a.w-8),colors.white)
-    if r.loc=="cargo" then center(FONT_BODY,a.x+a.w/2,a.y+52,"CARGO",colors.muted) end
+    center(FONT_BOLD_COMPACT,a.x+a.w/2,a.y+45,shorten(r.v.f.label,a.w-8),colors.white)
    end
-   if records[r.key] then center(FONT_TITLE,a.x+a.w-9,a.y+3,"+",colors.green) end
+   if records[r.key] or (cannonSelection and cannonSelection.key==r.key) then center(FONT_TITLE,a.x+a.w-9,a.y+3,"+",colors.green) end
    slots[#slots+1]={area=a,row=r}
    if over then hover="hek:weapon:"..r.key end
   end
@@ -5249,18 +6849,27 @@ local function drawInner(ship,state,mouse,p)
   drawArrow(PREV,-1,true,mouse,colors); drawArrow(NEXT,1,true,mouse,colors)
  end
  if row then
-  if #opts==0 then center(FONT_BODY,439,50,v.group and "NO AVAILABLE MODES" or "NO AVAILABLE MODULES",colors.muted) end
+  if #opts==0 then center(FONT_BODY,439,50,v.group and v.group.nativeAction and "NO ELIGIBLE CREW" or v.group and "NO AVAILABLE MODES" or "NO AVAILABLE MODULES",colors.muted) end
   for i=1,4 do
    local option=opts[modulePage*4+i]
    if option then
     local k=option.key
-    local installed=option.mode and v.id==k or v.a==k or v.s==k
+    local installed=option.action and cannonSelection and cannonSelection.key==row.key and cannonSelection.action==k or option.mode and v.id==k or v.a==k or v.s==k
     local a=moduleArea(i)
     local over=inside(mouse.x,mouse.y,a)
-    local proposed,why=changePlan(state,row,k)
+    local proposed,why
+    if option.action then
+     proposed=MODULAR.cannonActionAllowed(ship,v,k) and true or nil
+     why="OPTION NO LONGER AVAILABLE"
+    else proposed,why=changePlan(state,row,k) end
     local feasible=proposed~=nil
     skinButton(a,feasible,over,colors.edge,colors.panel,installed)
-    if option.mode then
+    if option.action then
+     local hasArt=option.preview and weaponSprite(option.preview,{x=a.x+3,y=a.y+3,w=31,h=28})
+     local tx=hasArt and a.x+37 or a.x+7
+     left(FONT_BOLD_COMPACT,tx,a.y+4,shorten(option.label,a.x+a.w-tx-4),colors.white)
+     left(FONT_BODY,tx,a.y+19,installed and "SELECTED" or (v.group.gatling and MORPH.chat.externalModalAvailable() and "NAME WEAPON" or "ON ACCEPT"),colors.muted)
+    elseif option.mode then
      local hasArt=weaponSprite(option.mode,{x=a.x+3,y=a.y+3,w=31,h=28})
      local tx=hasArt and a.x+37 or a.x+7
      local label=option.mode.mode
@@ -5284,7 +6893,7 @@ local function drawInner(ship,state,mouse,p)
      left(FONT_BODY,a.x+inset,a.y+18,installed and "INSTALLED" or option.group,installed and colors.green or colors.muted)
     end
     if over then hover="hek:module:"..k; if not feasible then notice=why end end
-    buttons[#buttons+1]={area=a,key=k}
+    buttons[#buttons+1]={area=a,key=k,action=option.action}
    end
   end
   if modulePages>1 then
@@ -5294,7 +6903,8 @@ local function drawInner(ship,state,mouse,p)
   if notice then
    center(FONT_BODY,439,6,shorten(notice,294),colors.red)
   else
-   center(FONT_BOLD_COMPACT,modulePages>1 and 420 or 439,6,shorten(row.v.group and row.v.group.label or ("MODULAR "..row.v.f.label),modulePages>1 and 220 or 290),colors.white)
+   local warning=row.v.group and row.v.group.nativeAction and row.v.id=="CLONE_CANNON"
+   center(FONT_BOLD_COMPACT,modulePages>1 and 420 or 439,6,shorten(warning and "LOADING CREW IS FATAL" or row.v.group and row.v.group.label or ("MODULAR "..row.v.f.label),modulePages>1 and 220 or 290),warning and colors.red or colors.white)
    if modulePages>1 then center(FONT_BODY,565,6,(modulePage+1).."/"..modulePages,colors.muted) end
   end
  end
@@ -5314,12 +6924,13 @@ function MODULAR.draw(ship,mouse)
   end
   return
  end
- if pending or #state.rows==0 then return end
+ if pending or pendingCannon or #state.rows==0 then return end
  -- A different blueprint/inventory may replace a selected native weapon
  -- while the page is open. Keep only valid staged source identities.
  for key,r in pairs(records) do
   if not find(state.rows,key) then records[key]=nil end
  end
+ if cannonSelection and not find(state.rows,cannonSelection.key) then cannonSelection=nil end
  local p=placement()
  if not p then return end
  local gl=Graphics.CSurface
@@ -5350,7 +6961,10 @@ function MODULAR.click(ship,x,y,isRefund)
   if inside(m.x,m.y,slot.area) then
    local row=find(state.rows,slot.row.key)
    if row then
-    if isRefund then records[row.key]=nil; playNativeSound(SOUND_UNDO)
+    if isRefund then
+     records[row.key]=nil
+     if cannonSelection and cannonSelection.key==row.key then cannonSelection=nil end
+     playNativeSound(SOUND_UNDO)
     else if selected~=row.key then modulePage=0 end; selected=row.key; playNativeSound(SOUND_SELECT) end
    end
    return Defines.Chain.PREEMPT
@@ -5370,7 +6984,20 @@ function MODULAR.click(ship,x,y,isRefund)
   for _,b in ipairs(f.buttons) do
    if inside(m.x,m.y,b.area) then
     if row then
-     if isRefund then records[row.key]=nil; playNativeSound(SOUND_UNDO)
+     if b.action then
+      if row.v.group and row.v.group.nativeAction then
+       if row.v.group.gatling then
+        if not isRefund and not MODULAR.gatlingQueued and MODULAR.cannonActionAllowed(ship,row.v,b.key) then
+         MODULAR.gatlingQueued={part=MODULAR.gatlingPart(state)}
+         playNativeSound(SOUND_SELECT)
+        elseif isRefund then MODULAR.gatlingQueued=nil end
+       elseif isRefund or (cannonSelection and cannonSelection.key==row.key and cannonSelection.action==b.key) then cannonSelection=nil; playNativeSound(SOUND_UNDO)
+       elseif MODULAR.cannonActionAllowed(ship,row.v,b.key) then
+        cannonSelection={key=row.key,id=row.v.id,loc=row.loc,action=b.key}
+        playNativeSound(SOUND_SELECT)
+       else playNativeSound(SOUND_FAIL) end
+      end
+     elseif isRefund then records[row.key]=nil; playNativeSound(SOUND_UNDO)
      else
       local plan,err=changePlan(state,row,b.key)
       if plan then
@@ -5394,23 +7021,24 @@ end
 function MODULAR.close(accept)
  MODULAR.clearFrame()
  consumedLeft,consumedRight=false,false
- if not accept then blueprintKnown={}; snapshotWarning=false end
+ if not accept then blueprintKnown={}; snapshotWarning=false; MODULAR.gatlingQueued=nil end
  if accept and next(records) then pending=records elseif not accept then pending=nil end
- records={}
+ if accept and cannonSelection then pendingCannon=cannonSelection elseif not accept then pendingCannon=nil; MODULAR.clearCannonScope() end
+ records={}; cannonSelection=nil
 end
-function MODULAR.busy() return pending~=nil end
+function MODULAR.busy() return pending~=nil or pendingCannon~=nil or MODULAR.gatlingQueued~=nil end
 -- The native reward path operates by blueprint ID. Identical weapons
 -- (including identical cargo copies) are interchangeable, as in MV.
 -- Revalidate at close and verify the complete inventory after every call.
 local function applyBatch(ship,plans)
  local before=snapshot(ship)
  if not before or not safe(ship) then return false,"INVENTORY UNAVAILABLE" end
- local delta,err=deltaFor(before,plans)
+ local delta,err,destinations=deltaFor(before,plans)
  if not delta then return false,err end
  local jobs,consumed,gains={}, {}, {}
  for _,r in pairs(plans) do
   if r.source.id~=r.target.id then
-   if r.source.group and not MODULAR.canReplace(before,r.source,r.target,r.loc) then
+   if r.source.group and not MODULAR.canReplace(before,r.source,r.target,r.loc,destinations[r.key]) then
     return false,"NATIVE EQUIPMENT API UNAVAILABLE: "..r.source.id.." -> "..r.target.id
    end
    jobs[#jobs+1]=r
@@ -5479,7 +7107,7 @@ local function applyBatch(ship,plans)
   end
   return true,loc,timer
  end
- local function add(id,preferred,timer,strict)
+ local function add(id,preferred,timer,strict,newDrone)
   local old=now
   local expected=copy(old.counts); bump(expected,id,1)
   local kind=kindOf(id)
@@ -5528,7 +7156,7 @@ local function applyBatch(ship,plans)
    diagnostic("Equipment add verification failed: "..id.." into "..loc)
    return false
   end
-  if loc=="drone" then
+  if loc=="drone" and not newDrone then
    -- Same anti-exploit invariant as MV's toggle-exploit-fix.lua:
    -- preserve the destroyed cooldown of the actual removed drone.
    if not MODULAR.validTimer(timer) then return false end
@@ -5630,7 +7258,9 @@ local function applyBatch(ship,plans)
   end end
  end
  for _,r in ipairs(jobs) do
-  if not add(r.target.id,r.removedLoc,r.removedTimer,r.source.group~=nil) then return fail("NATIVE EQUIPMENT ADD FAILED") end
+  local dest=destinations[r.key] or r.removedLoc
+  local newDrone=r.source.kind=="weapon" and r.target.kind=="drone"
+  if not add(r.target.id,dest,r.removedTimer,r.source.group~=nil,newDrone) then return fail("NATIVE EQUIPMENT ADD FAILED") end
  end
  for id,n in pairs(delta) do
   if n>0 then for _=1,n do
@@ -5650,18 +7280,381 @@ local function applyBatch(ship,plans)
  return true
 end
 
+function MODULAR.gatlingBuild(ship,part)
+ local initial=snapshot(ship)
+ if not initial or MODULAR.gatlingPart(initial)~=part or not safe(ship) or not known("GATLING_VERSION1") then return false end
+ if initial.nw>initial.cap or initial.nd>initial.dcap or initial.nc>4 then return false end
+ local ids={"PART_GATLING_BASE","PART_GATLING_BARREL",part}
+ local bps={}
+ for i=1,2 do
+  bps[ids[i]]=getBlueprint(ids[i])
+  if not bps[ids[i]] or not MODULAR.hasMethod(initial.equip,"AddWeapon") then return false end
+ end
+ if not MODULAR.hasMethod(ship,"RemoveItem") or not MODULAR.hasMethod(ship,"AddAugmentation") or not MODULAR.hasMethod(initial.equip,"AddToCargo") then return false end
+ local aug=MODULAR.gatlingAug(ship,part)
+ if aug==nil then return false end
+ local parserOK,parser=pcall(function() return Hyperspace.CustomEventsParser.GetInstance() end)
+ if not parserOK or not MODULAR.hasMethod(parser,"LoadEvent") or not Hyperspace.App.world then return false end
+ local function restore()
+  -- Restore only missing physical pieces, never manufacture a reward.
+  local now=snapshot(ship)
+  if not now then diagnostic("Gatling rollback: inventory unreadable");return end
+  for i,id in ipairs(ids) do
+   for _,loc in ipairs(i==3 and {"cargo"} or {"weapon","cargo"}) do
+    local missing=(located(initial,loc)[id] or 0)-(located(now,loc)[id] or 0)
+    for _=1,math.max(0,missing) do
+     local before=now
+     local ok=pcall(function()
+      if i==3 then initial.equip:AddToCargo(id)
+      else initial.equip:AddWeapon(bps[id],true,loc=="cargo") end
+     end)
+     now=snapshot(ship)
+     if not now or not ok or (located(now,loc)[id] or 0)~=(located(before,loc)[id] or 0)+1 then
+      diagnostic("Gatling rollback incomplete: "..id.." ("..loc..")");return
+     end
+    end
+   end
+  end
+  local n=MODULAR.gatlingAug(ship,part)
+  if n~=nil then
+   for _=1,math.max(0,aug-n) do
+    pcall(function() ship:AddAugmentation(part) end)
+   end
+  end
+  local n2=MODULAR.gatlingAug(ship,part)
+  now=snapshot(ship)
+  local restored=now and n2==aug and equal(initial.counts,now.counts)
+      and equal(initial.weapons,now.weapons) and equal(initial.cargo,now.cargo)
+      and equal(initial.droneCounts,now.droneCounts)
+  diagnostic(restored and "Gatling assembly cancelled; pieces restored" or "Gatling rollback incomplete: "..part)
+ end
+ local now=initial
+ for i,id in ipairs(ids) do
+  local prior=now
+  local priorAug=MODULAR.gatlingAug(ship,part)
+  if priorAug==nil then restore();return false end
+  local loc=i==3 and (priorAug>0 and "aug" or "cargo") or ((prior.weapons[id] or 0)>0 and "weapon" or "cargo")
+  local expected=copy(prior.counts)
+  if loc~="aug" then bump(expected,id,-1) end
+  local ok=pcall(function() ship:RemoveItem(id,loc=="cargo") end)
+  now=snapshot(ship)
+  local afterAug=MODULAR.gatlingAug(ship,part)
+  if not ok or not now or not equal(expected,now.counts) or afterAug~=priorAug-(loc=="aug" and 1 or 0)
+      or (loc~="aug" and (located(now,loc)[id] or 0)~=(located(prior,loc)[id] or 0)-1) then
+   restore();return false
+  end
+ end
+ -- Native naming/achievement/reward, including MV's custom-name script.
+ -- The return scope also prevents any add-on's storage continuation.
+ local attempted,success=MORPH.chat.dispatchExternal(ship,"OUI_GATLING_NAME")
+ if not attempted then restore();return false end
+ if not success then
+  local after=snapshot(ship)
+  local g=Hyperspace.App.gui
+  -- Only roll back an evidently effect-free error; never duplicate a
+  -- reward or interrupt a partially delivered native naming event.
+  if not g.event_pause and not g.choiceBoxOpen and after and equal(now.counts,after.counts)
+      and equal(now.weapons,after.weapons) and equal(now.cargo,after.cargo)
+      and MODULAR.gatlingAug(ship,part)==aug-((initial.cargo[part] or 0)==(now.cargo[part] or 0) and 1 or 0) then
+   restore()
+  else diagnostic("Gatling naming dispatch uncertain; not replaying or refunding") end
+  return false
+ end
+ diagnostic("Gatling assembly: three pieces consumed; native naming dispatched")
+ return true
+end
 function MODULAR.tick(ship)
- if not pending then return end
+ if MODULAR.gatlingQueued then
+  local g=Hyperspace.App.gui
+  if consumedLeft and Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP then return end
+  if sessionOpen and not MODULAR.isTab(currentTab) then MODULAR.gatlingQueued=nil;return end
+  if g.choiceBoxOpen or g.event_pause or closeRequested then return end
+  if not MORPH.chat.externalReady(ship) then
+   if not ship or ship.bJumping or g.dangerLocation then MODULAR.gatlingQueued=nil end
+   return
+  end
+  -- Do not mix a native modal with an uncommitted weapon inventory change.
+  if pending or pendingCannon or next(records) or cannonSelection then
+   MODULAR.gatlingQueued=nil;diagnostic("Gatling assembly cancelled: finish other weapon selections first");return
+  end
+  local q=MODULAR.gatlingQueued;MODULAR.gatlingQueued=nil
+  local ok,result=pcall(MODULAR.gatlingBuild,ship,q.part)
+  if not ok or not result then diagnostic("Gatling assembly unavailable: "..tostring(result)) end
+  return
+ end
+ if not pending and not pendingCannon then return end
  local gui=Hyperspace.App.gui
  if sessionOpen or gui.menu_pause or gui.event_pause or gui.choiceBoxOpen then return end
- local plans=pending; pending=nil
- local count=0; for _ in pairs(plans) do count=count+1 end
- diagnostic("Weapon Interactions committing "..count.." selection(s)")
- local ok,success,err=pcall(applyBatch,ship,plans)
- diagnostic(ok and success and "Weapon Interactions configuration committed" or "Weapon Interactions configuration cancelled: "..tostring(ok and err or success))
+ if pending then
+  local plans=pending; pending=nil
+  local count=0; for _ in pairs(plans) do count=count+1 end
+  diagnostic("Weapon Interactions committing "..count.." selection(s)")
+  local ok,success,err=pcall(applyBatch,ship,plans)
+  diagnostic(ok and success and "Weapon Interactions configuration committed" or "Weapon Interactions configuration cancelled: "..tostring(ok and err or success))
+  if not (ok and success) then pendingCannon=nil end
+  return
+ end
+ local selection=pendingCannon; pendingCannon=nil
+ local state=snapshot(ship)
+ local source=state and find(state.rows,selection.key)
+ if not safe(ship) or not source or not MODULAR.cannonActionAllowed(ship,source.v,selection.action) then
+  diagnostic("Clone Cannon configuration cancelled: source, crew or safe beacon unavailable")
+  return
+ end
+ -- Dispatch the exact native-effect bridge, not the generic storage menu.
+ local event
+ if source.v.id=="CLONE_CANNON" then
+  local req=MODULAR.cannonEligible(ship,MODULAR.cannonById[selection.action])
+  if not req then return end
+  event="OUI_CANNON_LOAD_"..req
+ else event="OUI_CANNON_UNLOAD_"..source.v.id end
+ MORPH.chat.dispatchExternal(ship,event)
+ diagnostic("Clone Cannon action dispatched: "..event)
 end
 end
 
+
+-- EQUIPMENT: RESOURCE CRATES. Attach to the engine's visible augment list.
+-- Native boxes are not exposed. Do not guess cargo positions or reordered slots.
+local CRATE={}
+do
+local items={
+ {id="CRATE_SCRAP",resource="scrap",min=30,max=45},
+ {id="CRATE_SCRAP_HUGE",resource="scrap",min=175,max=175},
+ {id="CRATE_FUEL",resource="fuel",min=5,max=10},
+ {id="CRATE_MISSILES",resource="missiles",min=5,max=10},
+ {id="CRATE_DRONES",resource="drones",min=5,max=10},
+ {id="PANDORA_BOX",label="PANDORA",event="STORAGE_CHECK_AUG_PANDORA",risk=true},
+ {id="PANDORA_BOX_ANCIENT",label="ANCIENT PANDORA",event="STORAGE_CHECK_AUG_PANDORA_ANCIENT",risk=true},
+}
+local shown,queued,pressed,hovered={},nil,false,nil
+local locked={}
+local dragLocked,dragStart=false,nil
+local function installedCount(ship,item)
+ local installed=rawAugCount(item.id)
+ if installed==nil then
+  local ok,n=pcall(function() return countInVector(ship:GetAugmentationList(),item.id) end)
+  if not ok then return nil end
+  installed=n
+ end
+ return installed
+end
+local function cargoCount(item)
+ local ok,n=pcall(function() return countInVector(Hyperspace.App.gui.equipScreen:GetCargoHold(),item.id) end)
+ return ok and n or nil
+end
+local function count(ship,item)
+ return (installedCount(ship,item) or 0)+(cargoCount(item) or 0)
+end
+local function permitted(ship,item)
+ local gui=Hyperspace.App.gui
+ if not ship or ship.bJumping or gui.dangerLocation or gui.event_pause or gui.choiceBoxOpen then return false end
+ if (installedCount(ship,item) or 0)<=0 then return false end
+ if item.risk then
+  local ok,n=pcall(function() return ship:HasEquipment("LIST_CHECK_ANY_CREW",true) end)
+  if not ok or type(n)~="number" or n<=0 then return false end
+ end
+ return true
+end
+local function entries(ship)
+ local out={}
+ if dragLocked or dragStart then return out end
+ local ok,slots=pcall(function()
+  local v=ship:GetAugmentationList()
+  local list={}
+  for i=0,v:size()-1 do
+   local id=v[i]
+   if type(id)~="string" then return nil end
+   if id:sub(1,7)~="HIDDEN " then list[#list+1]=id end
+  end
+  return list
+ end)
+ if not ok or not slots or #slots>3 then return out end
+ for i,id in ipairs(slots) do
+  for _,item in ipairs(items) do
+   if item.id==id then
+    local n=count(ship,item)
+    local installed=rawAugCount(id)
+    local visible=0
+    for _,v in ipairs(slots) do if v==id then visible=visible+1 end end
+    -- Avoid an ambiguous mapping if a port returns a partial list.
+    if installed~=nil and visible~=installed then return {} end
+    if locked[id] and n<locked[id] then locked[id]=nil end
+    out[#out+1]={item=item,n=n,area={x=839,y=385+(i-1)*60,w=45,h=23}}
+   end
+  end
+ end
+ return out
+end
+function CRATE.draw(ship,mouse)
+ shown={}
+ if not ship or MORPH.chat.nativeModal() then return end
+ local g=Hyperspace.App.gui
+ if g.choiceBoxOpen or g.event_pause then return end
+ local cards=entries(ship)
+ if #cards==0 then hovered=nil; return end
+ local gl=Graphics.CSurface
+ gl.GL_PushMatrix()
+ gl.GL_Translate(LOCALE_LAYOUT.x,LOCALE_LAYOUT.y,0)
+ local ok,err=pcall(function()
+  local p=palette()
+  local hover
+  for _,c in ipairs(cards) do
+   local item,a=c.item,c.area
+   local enabled=permitted(ship,item) and not locked[item.id] and not queued
+   local over=inside(mouse.x,mouse.y,a)
+   skinButton(a,enabled,over,p.edge,p.panel,queued and queued.item.id==item.id)
+   center(FONT_BOLD_COMPACT,a.x+a.w/2,a.y+5,"OPEN",item.risk and p.red or p.white)
+   if over then hover=item.id end
+   shown[#shown+1]=c
+  end
+  if hover and hover~=hovered then playNativeSound(SOUND_HOVER) end
+  hovered=hover
+ end)
+ gl.GL_PopMatrix()
+ if not ok then shown={}; diagnostic("Crate controls unavailable: "..tostring(err)) end
+end
+function CRATE.clearFrame() shown={}; hovered=nil end
+function CRATE.nativePress(x,y)
+ -- A native drag in either augment or cargo region may reorder slots
+ -- without changing ShipInfo. Until next menu session, hide the overlay.
+ if x>=333 and x<=916 and y>=375 and y<=563 then
+  if Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP then dragStart={x=x,y=y}
+  else dragLocked=true end
+  CRATE.clearFrame()
+ end
+end
+function CRATE.click(ship,x,y,isRefund)
+ local gui=Hyperspace.App.gui
+ if gui.choiceBoxOpen or gui.event_pause then shown={};return false end
+ for _,c in ipairs(shown) do
+  if inside(x,y,c.area) then
+   if isRefund then return true end
+   pressed=true
+   -- Re-read every card: no action against a stale/reordered button.
+   local live
+   for _,v in ipairs(entries(ship)) do
+    if v.item.id==c.item.id and v.area.y==c.area.y then live=v;break end
+   end
+   if live and not queued and not locked[live.item.id] and permitted(ship,live.item) then
+    queued={item=live.item,openedInMenu=true}
+    playNativeSound(SOUND_SELECT)
+   else playNativeSound(SOUND_FAIL) end
+   return true
+  end
+ end
+ return false
+end
+function CRATE.release()
+ local was=pressed; pressed=false
+ if dragStart then
+  local m=LOCALE_LAYOUT.mouse()
+  if math.abs(m.x-dragStart.x)+math.abs(m.y-dragStart.y)>8 then dragLocked=true end
+  dragStart=nil
+ end
+ return was
+end
+function CRATE.close(accept)
+ CRATE.clearFrame(); pressed=false; dragLocked=false; dragStart=nil
+ if not accept then queued=nil;locked={} end
+end
+local function resourceCount(ship,kind)
+ local ok,n=pcall(function()
+  if kind=="scrap" then return ship.currentScrap end
+  if kind=="fuel" then return ship.fuel_count end
+  if kind=="missiles" then return ship:GetMissileCount() end
+  if kind=="drones" then return ship:GetDroneCount() end
+ end)
+ return ok and type(n)=="number" and n or nil
+end
+local function rewardReady(ship,kind)
+ local ok,available=pcall(function()
+  if kind=="scrap" then return type(ship.ModifyScrapCount)=="function" end
+  if kind=="missiles" then return type(ship.ModifyMissileCount)=="function" end
+  if kind=="drones" then return type(ship.ModifyDroneCount)=="function" end
+  return kind=="fuel" and type(ship.fuel_count)=="number"
+ end)
+ return ok and available
+end
+local function openResource(ship,item)
+ local n,c,before=installedCount(ship,item),cargoCount(item),resourceCount(ship,item.resource)
+ if not n or n<1 or c==nil or before==nil or not rewardReady(ship,item.resource) then return false end
+ local okAPI,api=pcall(function() return type(ship.RemoveItem)=="function" and type(ship.AddAugmentation)=="function" end)
+ if not okAPI or not api then return false end
+ local function restore()
+  local current=installedCount(ship,item)
+  if current==nil or cargoCount(item)~=c then
+   diagnostic("Crate rollback uncertain: "..item.id);return
+  end
+  for _=1,math.max(0,n-current) do
+   local ok=pcall(function() ship:AddAugmentation(item.id) end)
+   if not ok then break end
+  end
+  diagnostic(installedCount(ship,item)==n and "Crate restored: "..item.id or "Crate rollback incomplete: "..item.id)
+ end
+ -- Same native inventory removal routine used by successful Gatling assembly;
+ -- installed-only so the button cannot consume a cargo duplicate.
+ local ok=pcall(function() ship:RemoveItem(item.id,false) end)
+ local after=installedCount(ship,item)
+ if not ok or after~=n-1 or cargoCount(item)~=c then
+  if after and after<n and cargoCount(item)==c then restore() end
+  diagnostic("Crate consumption not verified: "..item.id);return false
+ end
+ local amount=math.random(item.min,item.max)
+ local granted=pcall(function()
+  if item.resource=="scrap" then ship:ModifyScrapCount(amount,false)
+  elseif item.resource=="fuel" then ship.fuel_count=ship.fuel_count+amount
+  elseif item.resource=="missiles" then ship:ModifyMissileCount(amount)
+  elseif item.resource=="drones" then ship:ModifyDroneCount(amount) end
+ end)
+ local actual=resourceCount(ship,item.resource)
+ if actual==before then
+  restore()
+  diagnostic("Crate reward not applied: "..item.id);return false
+ end
+ -- No retries or refunds following an ambiguous/partial reward; this
+ -- prevents the same crate issuing its contents more than once.
+ if not granted or not actual or actual~=before+amount then
+  diagnostic("Crate reward result differs from requested: "..item.id);return false
+ end
+ diagnostic("Crate opened: "..item.id.." +"..amount.." "..item.resource)
+ return true
+end
+function CRATE.tick(ship)
+ if ship and next(locked) then
+  for _,item in ipairs(items) do
+   if locked[item.id] and count(ship,item)<locked[item.id] then locked[item.id]=nil end
+  end
+ end
+ if not queued then return false end
+ if pressed and Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP then return false end
+ local gui=Hyperspace.App.gui
+ if gui.event_pause or gui.choiceBoxOpen then return false end
+ local r=queued
+ if not permitted(ship,r.item) then queued=nil; return false end
+ if gui.menu_pause or sessionOpen then
+  if closeRequested or not gui.menu_pause then return false end
+  if not sessionOpen or not MODULAR.isTab(currentTab) then queued=nil;return false end
+  -- If the port cannot present a native modal, keep the selection until
+  -- real ACCEPT; do not force a menu close or reload an event.
+  if r.item.risk and not MORPH.chat.externalModalAvailable() then return false end
+ end
+ if not r.item.risk then
+  local before=count(ship,r.item)
+  queued=nil
+  locked[r.item.id]=before
+  local ok,success=pcall(openResource,ship,r.item)
+  if not ok or not success then playNativeSound(SOUND_FAIL) end
+  return true
+ end
+ -- Pandora is not a fixed resource reward. Keep its native consequence
+ -- choices and the modal-return mechanism unchanged.
+ if not MORPH.chat.externalReady(ship) then return false end
+ queued=nil
+ MORPH.chat.dispatchExternal(ship,r.item.event)
+ return true
+end
+end
 
 -- ANCIENT ACTIVATOR (MV 5.5.1 / HS 1.23.2)
 -- customTabs is static in this build. Render a conditional seventh tab
@@ -5674,9 +7667,11 @@ local COST=5
 local EVENT="OUI_AENWITHE_AWAKEN"
 local WINDOW={x=326,y=82,w=601,h=478}
 -- HS 1.23.2 starts custom tabs at relative x=240, step=77, y=-7.
+-- v1.2.2: shift the complete Ancient tab one pixel right (+13 to +14).
+-- Move icon, inactive/hover/selected art and hitbox together.
 -- The pre-render matrix already includes the native -7 vertical offset.
 local TAB_Y=WINDOW.y
-local TAB_X=WINDOW.x+240+3*77
+local TAB_X=WINDOW.x+240+3*77+14
 local TAB_ICON={x=TAB_X-10,y=TAB_Y,w=127,h=48}
 local TAB_HIT={x=TAB_X+25,y=TAB_Y,w=75,h=38}
 local USE={x=683,y=417,w=146,h=40}
@@ -5684,10 +7679,11 @@ local USE={x=683,y=417,w=146,h=40}
 -- This hitbox only allows the native input to pass through our virtual tab.
 local ACCEPT_HIT={x=751,y=550,w=165,h=53}
 -- The native green/blue windows have the same 601x478 canvas.
--- The aligned green panel draws first; allow the native footer to begin
--- directly below the panel so none of the underlying blue border bleeds
--- through. The visible native Accept flange starts at that boundary.
-local ACCEPT_CLIP={x=724,y=WINDOW.y+WINDOW.h,w=203,h=52}
+-- Preserve the native flange above the button, not just the button face.
+-- The connector extends 12 px into the bottom edge of the window. A
+-- clip starting at y=560 cuts it off and leaves ACCEPT detached.
+-- Expose only the native footer corner, not any of the underlying page.
+local ACCEPT_CLIP={x=724,y=WINDOW.y+WINDOW.h-12,w=203,h=64}
 local STENCIL_SET,STENCIL_USE,STENCIL_BIT=1,2,0x40
 local stencilPushed,stencilWarning=false,false
 local activeDrawnInPre=false
@@ -5766,9 +7762,10 @@ local function drawStrip(mouse)
         local state=hover and "select2" or "on"
         local art={x=x,y=TAB_Y,w=widths[i],h=48}
         if i==6 then
-            -- The native last tab has the extra end-tab width. Mirror
-            -- its installed art to point toward the selected seventh
-            -- tab, keeping its original star centered.
+            -- Use the native end-tab silhouette mirrored toward the
+            -- selected Ancient tab, not the generic left-tab arrow.
+            -- The star's own anchor remains unchanged; hover uses the
+            -- matching native end-tab state with identical geometry.
             art.x=WINDOW.x+394
             local tex=loadTexture(base.."right_end_"..state..".png")
             local ok,drawn=pcall(function()
@@ -6104,6 +8101,8 @@ end
 local function finishSession(accept)
     local hadChanges=next(journal)~=nil or removedArm~=nil
     AETHER.close(accept,Hyperspace.ships.player)
+    MORPH.chat.close(accept)
+    CRATE.close(accept)
     if accept then
         local ship=Hyperspace.ships.player
         commitNativeUpgrades(ship)
@@ -6154,7 +8153,9 @@ script.on_internal_event(Defines.InternalEvents.TABBED_WINDOW_CONFIRM,
         UNDO.mobileUndoSource=nil
         REPORT.clearFrame()
         MORPH.clearFrame()
+        MORPH.chat.clear()
         MODULAR.clearFrame()
+        CRATE.clearFrame()
         lastHoverKey=nil
         if sessionOpen then
             closeRequested=true
@@ -6193,6 +8194,11 @@ script.on_internal_event(Defines.InternalEvents.TABBED_WINDOW_UNDO,
     end)
 script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
     function(tab)
+        if MORPH.chat.hideMenu() then
+            tabRendered=true
+            closeRequested=false
+            return Defines.Chain.PREEMPT
+        end
         LOCALE_LAYOUT.refresh()
         local ship=Hyperspace.ships.player
         AETHER.preRender(ship,tab)
@@ -6200,11 +8206,18 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
         -- controls must draw AFTER both docks. Do not draw again in post.
         if ship and not AETHER.active() then
             if MORPH.isCrewTab(tab) then INTERACTION_DOCK.preRender(MORPH.draw,ship)
-            elseif MODULAR.isTab(tab) then INTERACTION_DOCK.preRender(MODULAR.draw,ship) end
+            elseif MODULAR.isTab(tab) then
+                INTERACTION_DOCK.preRender(MODULAR.draw,ship)
+            end
         end
     end,
     function(tab)
         AETHER.finishNativeRender()
+        if MORPH.chat.hideMenu() then
+            tabRendered=true
+            closeRequested=false
+            return
+        end
         EXT.closed=true
         local ship=Hyperspace.ships.player
         if not ship then
@@ -6229,15 +8242,17 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
             AETHER.drawActive(ship)
             currentTab=tab
             MORPH.clearFrame()
+            MORPH.chat.clear()
             MODULAR.clearFrame()
+            CRATE.clearFrame()
             REPORT.clearFrame()
             lastHoverKey=nil
             return
         end
         REPORT.drawTabBadge()
         currentTab=tab
-        if not MORPH.isCrewTab(tab) then MORPH.clearFrame() end
-        if not MODULAR.isTab(tab) then MODULAR.clearFrame() end
+        if not MORPH.isCrewTab(tab) then MORPH.clearFrame(); MORPH.chat.clear() end
+        if not MODULAR.isTab(tab) then MODULAR.clearFrame(); CRATE.clearFrame() end
         if not MORPH.isCrewTab(tab) and not MODULAR.isTab(tab) and tab~=TAB_INTERNAL and tab~=TAB_LAB and tab~=TAB_REPORT then
             lastHoverKey=nil
             Graphics.CSurface.GL_SetColor(color(1,1,1))
@@ -6252,6 +8267,8 @@ script.on_render_event(Defines.RenderEvents.TABBED_WINDOW,
                 .."; native Undo="..tostring(LOCALE_LAYOUT.useNativeUndo))
         end
         if MORPH.isCrewTab(tab) or MODULAR.isTab(tab) then
+            if MORPH.isCrewTab(tab) and not MORPH.chat.nativeModal() then MORPH.chat.draw(ship)
+            elseif MODULAR.isTab(tab) then CRATE.draw(ship,LOCALE_LAYOUT.mouse()) end
             Graphics.CSurface.GL_SetColor(color(1,1,1))
             return
         end
@@ -6281,6 +8298,7 @@ script.on_render_event(Defines.RenderEvents.MOUSE_CONTROL,
             finishSession(true)
         end
         tabRendered=false
+        MORPH.chat.frameEnd()
         AETHER.drawTransition(Hyperspace.ships.player)
     end,
     function() end)
@@ -6291,10 +8309,12 @@ script.on_internal_event(Defines.InternalEvents.ON_TICK,function()
     recoverNativeReservations(Hyperspace.ships.player)
     LAB.recover(Hyperspace.ships.player)
     MORPH.recover(Hyperspace.ships.player)
+    MORPH.chat.update(Hyperspace.ships.player)
     if not AETHER.tick(Hyperspace.ships.player) then
         if LAB.busy() then LAB.tick(Hyperspace.ships.player)
         elseif MORPH.busy() then MORPH.tick(Hyperspace.ships.player)
-        else MODULAR.tick(Hyperspace.ships.player) end
+        elseif MODULAR.busy() then MODULAR.tick(Hyperspace.ships.player)
+        elseif not CRATE.tick(Hyperspace.ships.player) then MORPH.chat.tick(Hyperspace.ships.player) end
     end
     if not sessionOpen then return end
     if not Hyperspace.ships.player then finishSession(); return end
@@ -6310,6 +8330,7 @@ end)
 -- coordinates: hover and clicks share Hyperspace.Mouse.position's
 -- logical coordinate space at every screen resolution.
 local function handleMouseDown(isRefund)
+    if MORPH.chat.nativeModal() then return Defines.Chain.CONTINUE end
     local ship=Hyperspace.ships.player
     if AETHER.animating() and not AETHER.active() then return Defines.Chain.PREEMPT end
     if not currentTab or not ship or not sessionOpen then
@@ -6320,12 +8341,22 @@ local function handleMouseDown(isRefund)
     local handled=AETHER.click(ship,currentTab,x,y,isRefund)
     if handled~=nil then return handled end
     if MORPH.isCrewTab(currentTab) then
+        -- A second down means the previous drag ended even on touch
+        -- ports which occasionally fail to forward the release callback.
+        if not isRefund then MORPH.chat.cancelNativeDrag() end
+        if MORPH.chat.click(ship,x,y,isRefund) then return Defines.Chain.PREEMPT end
+        if not isRefund then MORPH.chat.beginNativeDrag(ship,x,y) end
         MORPH.click(ship,x,y,isRefund)
         -- The native Crew confirmation must get every press. Its private
         -- modal flag is not exposed; never swallow a native Yes/No.
         return Defines.Chain.CONTINUE
     end
-    if MODULAR.isTab(currentTab) then return MODULAR.click(ship,x,y,isRefund) end
+    if MODULAR.isTab(currentTab) then
+        if CRATE.click(ship,x,y,isRefund) then return Defines.Chain.PREEMPT end
+        local result=MODULAR.click(ship,x,y,isRefund)
+        if result==Defines.Chain.CONTINUE and not isRefund then CRATE.nativePress(x,y) end
+        return result
+    end
     if currentTab==TAB_REPORT then
         return REPORT.click(ship,x,y,isRefund)
     end
@@ -6411,8 +8442,6 @@ script.on_internal_event(Defines.InternalEvents.ON_MOUSE_R_BUTTON_DOWN,
         return handleMouseDown(true)
     end)
 
-diagnostic("Loaded. Hyperspace: "..tostring(Hyperspace.version))
-
 -- Shared namespace for compatibility scripts loaded after this file.
 mods=mods or {}
 mods.onboard_ui=EXT.api
@@ -6420,6 +8449,7 @@ mods.onboard_ui=EXT.api
 -- Optional on older Hyperspace ports. Track native Crew Manifest navigation.
 if Defines.InternalEvents.ON_MOUSE_SCROLL then
     script.on_internal_event(Defines.InternalEvents.ON_MOUSE_SCROLL,function(direction)
+        if MORPH.chat.nativeModal() then return Defines.Chain.CONTINUE end
         if AETHER.animating() or AETHER.active() then return Defines.Chain.PREEMPT end
         if MORPH.isCrewTab(currentTab) then return MORPH.scroll(direction) end
         return Defines.Chain.CONTINUE
@@ -6428,6 +8458,7 @@ end
 
 if Defines.InternalEvents.ON_KEY_DOWN then
     script.on_internal_event(Defines.InternalEvents.ON_KEY_DOWN,function(key)
+        if MORPH.chat.nativeModal() then return Defines.Chain.CONTINUE end
         if AETHER.animating() and not AETHER.active() then return Defines.Chain.PREEMPT end
         if AETHER.active() and key~=27 then return Defines.Chain.PREEMPT end
         if key==27 and MORPH.isCrewTab(currentTab) then MORPH.cancelDismissGuard() end
@@ -6438,19 +8469,29 @@ end
 -- Block native GUI hover while the conditional Aether tab replaces the
 -- vanilla page. Keep global cursor movement and native Accept/tab hover.
 if Defines.InternalEvents.GUI_MOUSE_MOVE then
-    script.on_internal_event(Defines.InternalEvents.GUI_MOUSE_MOVE,AETHER.guiMove)
+    -- Hyperspace rejects vararg internal event callbacks at registration.
+    script.on_internal_event(Defines.InternalEvents.GUI_MOUSE_MOVE,function(rawX,rawY)
+        if MORPH.chat.nativeModal() then return Defines.Chain.CONTINUE end
+        return AETHER.guiMove(rawX,rawY)
+    end)
 end
 
 -- Prevent a hidden native control from receiving a release after a blocked click.
 if Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP then
-    script.on_internal_event(Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP,function()
+    script.on_internal_event(Defines.InternalEvents.ON_MOUSE_L_BUTTON_UP,function(rawX,rawY)
+        if CRATE.release() or MORPH.chat.release() then return Defines.Chain.PREEMPT end
+        if MORPH.chat.nativeModal() then return Defines.Chain.CONTINUE end
         if MODULAR.release(false) then return Defines.Chain.PREEMPT end
         return AETHER.release()
     end)
 end
 if Defines.InternalEvents.ON_MOUSE_R_BUTTON_UP then
-    script.on_internal_event(Defines.InternalEvents.ON_MOUSE_R_BUTTON_UP,function()
+    script.on_internal_event(Defines.InternalEvents.ON_MOUSE_R_BUTTON_UP,function(rawX,rawY)
+        if MORPH.chat.nativeModal() then return Defines.Chain.CONTINUE end
         if MODULAR.release(true) or AETHER.active() or AETHER.animating() then return Defines.Chain.PREEMPT end
         return Defines.Chain.CONTINUE
     end)
 end
+
+-- Only report successful initialization after registration of every hook.
+diagnostic("Loaded. Hyperspace: "..tostring(Hyperspace.version).."; ship menu/input hooks registered")
