@@ -1,0 +1,3805 @@
+<FTL>
+    <!-- Crew Lab transformation bridges, executed after ACCEPT.
+         All costs have already been reserved in Lua.
+         Completion markers prevent a duplicate refund after save/load. -->
+    <event name="OUI_LAB_HATCH">
+        <text>The hatchling has completed its evolution.</text>
+        <transformRace class="spider_hatch">spider</transformRace>
+        <variable name="oui_lab_hold_fuel" op="set" val="0"/>
+        <variable name="oui_lab_transform_done" op="set" val="1"/>
+    </event>
+    <event name="OUI_LAB_WEAVER">
+        <text>The adult spider has developed into a weaver.</text>
+        <transformRace class="spider">spider_weaver</transformRace>
+        <variable name="oui_lab_hold_fuel" op="set" val="0"/>
+        <variable name="oui_lab_transform_done" op="set" val="1"/>
+    </event>
+    <event name="OUI_LAB_PONY">
+        <text>The equinoid has completed its training.</text>
+        <transformRace class="pony">pony_tamed</transformRace>
+        <variable name="oui_lab_hold_drones" op="set" val="0"/>
+        <variable name="oui_lab_transform_done" op="set" val="1"/>
+    </event>
+    <!-- Ancient Activator: native awakening effects and original MV lore handoff. -->
+    <event name="OUI_AENWITHE_AWAKEN">
+        <text>You activate the key and slide it into the Ancient. The robotic being stirs to life, as 4 cubes raise off the ground and begin to orbit around it. Its singular eye, if you could call it that, lights up and immediately begins to scan the surrounding area.</text>
+        <remove name="HIDDEN ANCIENT_ACTIVATOR" />
+        <item_modify>
+            <item type="fuel" min="-5" max="-5" />
+        </item_modify>
+        <clearJumpEvent />
+        <choice hidden="true">
+            <text>Continue...</text>
+            <event load="ANCIENT_LORE_DUMP" />
+        </choice>
+    </event>
+    
+
+    <!-- Informational addon event registered by addon_icon.lua. -->
+    <event name="ADDON_ONBOARD_UI_REWORK">
+        <hover-text>ONBOARD UI REWORK
+Currently Enabled.
+Click to see more info.</hover-text>
+        <text>ONBOARD UI REWORK
+Developed by: Trapper444
+
+A quality of life mod that simplyfies the UI of the onboard menu and most of it's functions into the vanilla ship upgrade menu
+
+This mod was made by a person, and assisted with fixes and code errors by AI</text>
+        <choice>
+            <text id="continue"/>
+            <event/>
+        </choice>
+    </event>
+    <!-- Talk to crew: Ellie also has a separate native quest branch.
+         Never change quest variables, requirements, dialogue or effects. -->
+    <event name="OUI_CHAT_ELLIE">
+        <text>Talk to Ellie.</text>
+        <choice hidden="true" req="LIST_CREW_ELLIE_COSTUME" blue="false">
+            <text>Talk to Ellie.</text>
+            <event load="SOCIALIZE_ELLIE_LIST"/>
+        </choice>
+        <choice hidden="true" req="ELLIE_QUEST_CHECK" blue="false">
+            <text>Check in on Ellie.</text>
+            <event load="STORAGE_CHECK_ELLIE"/>
+        </choice>
+        <choice hidden="true">
+            <text id="continue"/>
+            <event/>
+        </choice>
+    </event>
+    <!-- Silent return only for conversations initiated by our Crew tab. -->
+    <event name="OUI_CHAT_RETURN">
+        <variable name="loc_oui_chat_active" op="set" val="0"/>
+    </event>
+    <!-- Direct Clone Cannon actions and native Gatling naming. -->
+    <event name="OUI_CANNON_LOAD_ORCHID_KIDS">
+        <checkCargo />
+        <text>Upload the stored Orchid children? The augment is not consumed.</text>
+        <choice req="ORCHID_KIDS" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_BABYORCHID" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_unique_tyrdeo_bird">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="unique_tyrdeo_bird" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="unique_tyrdeo_bird">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_BIRD" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_obelisk">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="obelisk" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="obelisk">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ANCIENT" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_LIST_VARIANT_COGNITIVE">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="LIST_VARIANT_COGNITIVE" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="LIST_VARIANT_COGNITIVE">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_AVATAR" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_LIST_CREW_RCOGNITIVE">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="LIST_CREW_RCOGNITIVE" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="LIST_CREW_RCOGNITIVE">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_AVATAR_ROYAL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_mantis_bishop">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="mantis_bishop" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="mantis_bishop">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_BISHOP" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_orchid_caretaker">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="orchid_caretaker" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="orchid_caretaker">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_CARETAKER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_slug_clansman">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="slug_clansman" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="slug_clansman">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_CLAN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_rock_commando">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="rock_commando" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="rock_commando">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_COMMANDO" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_rock_crusader">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="rock_crusader" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="rock_crusader">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_CRUSADER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_rock_paladin">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="rock_paladin" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="rock_paladin">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PALADIN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_crystal">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="crystal" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="crystal">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_CRYSTAL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_crystal_liberator">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="crystal_liberator" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="crystal_liberator">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SSLG" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_rock_cultist">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="rock_cultist" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="rock_cultist">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_CULTIST" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_engi_defender">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="engi_defender" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="engi_defender">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_DEFEND" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_zoltan_devotee">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="zoltan_devotee" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="zoltan_devotee">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_DUSK" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_human_engineer">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="human_engineer" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="human_engineer">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ENGINEER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_easter_bubby">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="easter_bubby" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="easter_bubby">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ENGINEER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_human_technician">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="human_technician" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="human_technician">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_TECHNICIAN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_engi">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="engi" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="engi">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ENGI" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PHANTOM" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom_alpha">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom_alpha" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom_alpha">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PHANTOM_ALPHA" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom_goul">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom_goul" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom_goul">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_GOUL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom_goul_alpha">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom_goul_alpha" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom_goul_alpha">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_GOUL_ALPHA" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom_mare">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom_mare" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom_mare">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_MARE" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom_mare_alpha">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom_mare_alpha" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom_mare_alpha">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_MARE_ALPHA" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom_wraith">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom_wraith" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom_wraith">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_WRAITH" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_phantom_wraith_alpha">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="phantom_wraith_alpha" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="phantom_wraith_alpha">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_WRAITH_ALPHA" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_spider_hatch">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="spider_hatch" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="spider_hatch">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_HATCH" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_human">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="human" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="human">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_HUMAN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_lanius">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="lanius" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="lanius">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_LANIUS" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_lanius_augmented">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="lanius_augmented" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="lanius_augmented">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_AUGMENTED" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_lizard">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="lizard" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="lizard">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_LIZARD" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_mantis">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="mantis" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="mantis">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_MANTIS" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_mantis_free">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="mantis_free" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="mantis_free">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_FREEMANTIS" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_human_medic">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="human_medic" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="human_medic">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_MEDIC" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_easter_tommy">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="easter_tommy" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="easter_tommy">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_MEDIC" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_zoltan_monk">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="zoltan_monk" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="zoltan_monk">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_MONK" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_zoltan_infernum">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="zoltan_infernum" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="zoltan_infernum">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_INFERNUM" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_orchid">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="orchid" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="orchid">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ORCHID" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_orchid_praetor">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="orchid_praetor" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="orchid_praetor">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PRAETOR" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_orchid_vampweed">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="orchid_vampweed" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="orchid_vampweed">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_VAMPWEED" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_orchid_cultivator">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="orchid_cultivator" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="orchid_cultivator">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_CULTIVATOR" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_rock_outcast">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="rock_outcast" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="rock_outcast">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_OUTCAST" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_zoltan_osmian">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="zoltan_osmian" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="zoltan_osmian">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_OSMIAN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_zoltan_peacekeeper">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="zoltan_peacekeeper" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="zoltan_peacekeeper">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PEACE" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_unique_queen">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="unique_queen" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="unique_queen">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_QUEEN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_easter_angel">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="easter_angel" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="easter_angel">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_QUEEN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_shell_radiant">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="shell_radiant" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="shell_radiant">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_RADIANT" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_zoltan_martyr">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="zoltan_martyr" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="zoltan_martyr">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_RADICAL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_unique_devorak">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="unique_devorak" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="unique_devorak">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_DEVORAK" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_unique_anurak">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="unique_anurak" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="unique_anurak">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ANURAK" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_rock">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="rock" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="rock">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ROCK" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_easter_brick">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="easter_brick" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="easter_brick">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ROCK" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_obelisk_royal">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="obelisk_royal" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="obelisk_royal">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ROYAL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_slug_saboteur">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="slug_saboteur" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="slug_saboteur">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SABO" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_slug_knight">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="slug_knight" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="slug_knight">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_KNIGHT" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_slug_ranger">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="slug_ranger" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="slug_ranger">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_RANGER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_crystal_sentinel">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="crystal_sentinel" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="crystal_sentinel">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SENTINEL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_LIST_VARIANT_SEPARATIST">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="LIST_VARIANT_SEPARATIST" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="LIST_VARIANT_SEPARATIST">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SEPARATIST" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_shell">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="shell" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="shell">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SHELL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_shell_guardian">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="shell_guardian" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="shell_guardian">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SHELL_GUARDIAN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_shell_mechanic">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="shell_mechanic" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="shell_mechanic">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SHELL_MECH" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_shell_scientist">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="shell_scientist" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="shell_scientist">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SHELL_MEDIC" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_slug">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="slug" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="slug">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SLUG" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_LIST_VARIANT_HEKTAR">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="LIST_VARIANT_HEKTAR" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="LIST_VARIANT_HEKTAR">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_HEKTAR" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_siren">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="siren" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="siren">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SIREN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_siren_harpy">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="siren_harpy" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="siren_harpy">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_HARPY" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_human_soldier">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="human_soldier" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="human_soldier">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SOLDIER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_easter_coomer">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="easter_coomer" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="easter_coomer">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SOLDIER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_human_mfk">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="human_mfk" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="human_mfk">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_MFK" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_human_angel">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="human_angel" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="human_angel">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ANGEL" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_spider">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="spider" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="spider">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SPIDER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_mantis_suzerain">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="mantis_suzerain" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="mantis_suzerain">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_SUZERAIN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_mantis_warlord">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="mantis_warlord" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="mantis_warlord">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_WARLORD" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_spider_weaver">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="spider_weaver" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="spider_weaver">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_WEAVER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_lanius_welder">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="lanius_welder" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="lanius_welder">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_WELDER" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_zoltan">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="zoltan" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="zoltan">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_ZOLTAN" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_leech">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="leech" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="leech">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_LEECH" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_leech_ampere">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="leech_ampere" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="leech_ampere">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_AMPERE" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_pony">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="pony" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="pony">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PONY" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_pony_tamed">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="pony_tamed" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="pony_tamed">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PONY" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_LOAD_ponyc">
+        <checkCargo />
+        <text>Load this crew into the Clone Cannon? This permanently removes the crew member from the ship.</text>
+        <choice req="ponyc" hidden="true" blue="false">
+            <text>Load</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon loading.</text>
+                <remove name="CLONE_CANNON" />
+                <removeCrew class="ponyc">
+                    <clone>false</clone>
+                    <text>The crew member cannot be recovered by the Clone Bay.</text>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue</text>
+                    <event>
+                        <checkCargo />
+                        <text>Clone Cannon loaded.</text>
+                        <weapon name="CLONE_CANNON_PONYC" />
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Cancel</text>
+            <event>
+                <checkCargo />
+                <text>Configuration cancelled.</text>
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_BABYORCHID">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_BABYORCHID" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_BIRD">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_BIRD" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="unique_tyrdeo_bird">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ANCIENT">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ANCIENT" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="obelisk">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_AVATAR">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_AVATAR" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="cognitive">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_AVATAR_ROYAL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_AVATAR_ROYAL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="cognitive_advanced">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_AUGMENTED">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_AUGMENTED" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="lanius_augmented">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_BISHOP">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_BISHOP" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="mantis_bishop">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_CARETAKER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_CARETAKER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="orchid_caretaker">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_CLAN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_CLAN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="slug_clansman">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_COMMANDO">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_COMMANDO" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="rock_commando">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_CRUSADER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_CRUSADER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="rock_crusader">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_PALADIN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_PALADIN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="rock_paladin">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_CRYSTAL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_CRYSTAL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="crystal">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SSLG">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SSLG" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="crystal_liberator">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_CULTIST">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_CULTIST" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="rock_cultist">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_DEFEND">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_DEFEND" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="engi_defender">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_DUSK">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_DUSK" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="zoltan_devotee">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ENGINEER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ENGINEER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="human_engineer">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_TECHNICIAN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_TECHNICIAN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="human_technician">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ENGI">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ENGI" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="engi">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_PHANTOM">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_PHANTOM" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_PHANTOM_ALPHA">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_PHANTOM_ALPHA" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom_alpha">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_GOUL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_GOUL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom_goul">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_GOUL_ALPHA">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_GOUL_ALPHA" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom_goul_alpha">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_MARE">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_MARE" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom_mare">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_MARE_ALPHA">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_MARE_ALPHA" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom_mare_alpha">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_WRAITH">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_WRAITH" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom_wraith">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_WRAITH_ALPHA">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_WRAITH_ALPHA" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="phantom_wraith_alpha">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_HATCH">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_HATCH" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="spider_hatch">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_PONY">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_PONY" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="pony">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_PONYC">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_PONYC" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="ponyc">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_HUMAN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_HUMAN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="human">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_LANIUS">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_LANIUS" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="lanius">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_LIZARD">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_LIZARD" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="lizard">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_MANTIS">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_MANTIS" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="mantis">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_FREEMANTIS">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_FREEMANTIS" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="mantis_free">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_MEDIC">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_MEDIC" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="human_medic">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_MONK">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_MONK" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="zoltan_monk">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_INFERNUM">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_INFERNUM" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="zoltan_infernum">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ORCHID">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ORCHID" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="orchid">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_PRAETOR">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_PRAETOR" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="orchid_praetor">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_OSMIAN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_OSMIAN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="zoltan_osmian">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_OUTCAST">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_OUTCAST" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="rock_outcast">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_PEACE">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_PEACE" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="zoltan_peacekeeper">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_QUEEN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_QUEEN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="unique_queen">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_RADIANT">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_RADIANT" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="shell_radiant">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_RADICAL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_RADICAL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="zoltan_martyr">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_DEVORAK">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_DEVORAK" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="unique_devorak">Devorak</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ANURAK">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ANURAK" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="unique_anurak">Anurak</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ROCK">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ROCK" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="rock">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ROYAL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ROYAL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="obelisk_royal">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SABO">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SABO" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="slug_saboteur">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_KNIGHT">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_KNIGHT" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="slug_knight">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_RANGER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_RANGER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="slug_ranger">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SENTINEL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SENTINEL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="crystal_sentinel">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SEPARATIST">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SEPARATIST" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="engi_separatist">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SHELL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SHELL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="shell">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SHELL_GUARDIAN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SHELL_GUARDIAN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="shell_guardian">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SHELL_MECH">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SHELL_MECH" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="shell_mechanic">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SHELL_MEDIC">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SHELL_MEDIC" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="shell_scientist">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SLUG">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SLUG" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="slug">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_HEKTAR">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_HEKTAR" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="slug_hektar">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SIREN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SIREN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="siren">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_HARPY">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_HARPY" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="siren_harpy">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SOLDIER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SOLDIER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="human_soldier">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_MFK">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_MFK" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="human_mfk">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ANGEL">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ANGEL" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="human_angel">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SPIDER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SPIDER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="spider">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_SUZERAIN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_SUZERAIN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="mantis_suzerain">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_WARLORD">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_WARLORD" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="mantis_warlord">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_WEAVER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_WEAVER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="spider_weaver">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_WELDER">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_WELDER" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="lanius_welder">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_ZOLTAN">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_ZOLTAN" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="zoltan">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_VAMPWEED">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_VAMPWEED" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="orchid_vampweed">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_CULTIVATOR">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_CULTIVATOR" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="orchid_cultivator">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_LEECH">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_LEECH" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="leech">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_CANNON_UNLOAD_CLONE_CANNON_AMPERE">
+        <checkCargo />
+        <text>Unloading the Clone Cannon.</text>
+        <remove name="CLONE_CANNON_AMPERE" />
+        <choice hidden="true">
+            <text>Continue</text>
+            <event>
+                <checkCargo />
+                <text>Clone Cannon reset.</text>
+                <crewMember amount="1" class="leech_ampere">Projectile</crewMember>
+                <weapon name="CLONE_CANNON" />
+            </event>
+        </choice>
+    </event>
+    <event name="OUI_GATLING_NAME">
+        <checkCargo />
+        <loadEventList first="true" default="STORAGE_CHECK_GATLING_DEFAULT">
+            <event name="STORAGE_CHECK_GATLING_NAME" req="stability" lvl="101" />
+        </loadEventList>
+    </event>
+    <!-- Jerry: native steed choices, scoped to the Crew conversation. -->
+    <event name="OUI_CHAT_JERRY">
+        <text>You approach Jerry.</text>
+        <choice>
+            <text>Talk to Jerry.</text>
+            <event load="SOCIALIZE_JERRY_LIST"/>
+        </choice>
+        <choice hidden="true" req="JERRY_AND_HORSE">
+            <text>Mount Jerry on your tamed Equinoid.</text>
+            <event>
+                <text>Jerry climbs onto the horse...</text>
+                <removeCrew class="pony_tamed">
+                    <clone>false</clone>
+                    <text/>
+                </removeCrew>
+                <choice hidden="true">
+                    <text>Continue...</text>
+                    <event>
+                        <text>...</text>
+                        <transformRace class="unique_jerry_gun">unique_jerry_pony</transformRace>
+                        <achievement>ACH_JERRY_STEED</achievement>
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice hidden="true" req="JERRY_AND_CRYSTAL">
+            <text>Mount Jerry on your crystal Equinoid.</text>
+            <event>
+                <text>Jerry climbs onto the horse...</text>
+                <removeCrew class="ponyc">
+                    <clone>false</clone>
+                    <text/>
+                </removeCrew>
+                <achievement>ACH_JERRY_STEED</achievement>
+                <choice hidden="true">
+                    <text>Continue...</text>
+                    <event>
+                        <text>...</text>
+                        <transformRace class="unique_jerry_gun">unique_jerry_pony_crystal</transformRace>
+                        <achievement>ACH_JERRY_CRYSTALSTEED</achievement>
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice hidden="true" req="unique_jerry_pony">
+            <text>Dismount Jerry.</text>
+            <event>
+                <text>Jerry gets off of his horse...</text>
+                <transformRace class="unique_jerry_pony">unique_jerry_gun</transformRace>
+                <choice hidden="true">
+                    <text>Continue...</text>
+                    <event>
+                        <text>...</text>
+                        <crewMember amount="1" class="pony_tamed">Twilight Sparkle</crewMember>
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice hidden="true" req="unique_jerry_pony_crystal">
+            <text>Dismount Jerry.</text>
+            <event>
+                <text>Jerry gets off of his horse...</text>
+                <transformRace class="unique_jerry_pony_crystal">unique_jerry_gun</transformRace>
+                <choice hidden="true">
+                    <text>Continue...</text>
+                    <event>
+                        <text>...</text>
+                        <crewMember amount="1" class="ponyc">Rainbow Dash</crewMember>
+                    </event>
+                </choice>
+            </event>
+        </choice>
+        <choice>
+            <text>Nevermind.</text>
+            <event load="OUI_CHAT_RETURN"/>
+        </choice>
+    </event>
+</FTL>

@@ -1,0 +1,31 @@
+<FTL>
+    <!-- Preserve original MV menu entry points for ordinary Onboard use.
+         Intercept only the return from a crew conversation launched by OUI. -->
+    <mod:findName type="event" name="STORAGE_CHECK_CREW">
+        <mod:findLike type="loadEvent">
+            <mod:removeTag/>
+        </mod:findLike>
+        <mod-append:loadEventList first="true" default="STORAGE_CHECK_CREW_REAL">
+            <event name="OUI_CHAT_RETURN" req="loc_oui_chat_active" lvl="1"/>
+        </mod-append:loadEventList>
+    </mod:findName>
+    <mod:findName type="event" name="STORAGE_CHECK">
+        <mod:findLike type="loadEvent">
+            <mod:removeTag/>
+        </mod:findLike>
+        <mod-append:loadEventList first="true" default="STORAGE_CHECK_REAL">
+            <event name="OUI_CHAT_RETURN" req="loc_oui_chat_active" lvl="1"/>
+        </mod-append:loadEventList>
+    </mod:findName>
+    <!-- Expose the original Clone Cannon configuration for cargo copies as well.
+         The native event still owns selection, confirmation, crew and rewards. -->
+    <mod:findName type="event" name="STORAGE_CHECK_CLONE_CANNON">
+        <mod-append:checkCargo/>
+    </mod:findName>
+    <mod:findName type="event" name="STORAGE_CHECK_AUG_PANDORA">
+        <mod-append:checkCargo/>
+    </mod:findName>
+    <mod:findName type="event" name="STORAGE_CHECK_AUG_PANDORA_ANCIENT">
+        <mod-append:checkCargo/>
+    </mod:findName>
+</FTL>
